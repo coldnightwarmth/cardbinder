@@ -71,3 +71,18 @@ python3 tools/trait-layers/finish.py
 These stages run once, in order, against the paths recorded in the local `exports/trait-layers/export-status.json`. They remove invisible rear layers, merge the remaining visible rear portions into their matching fronts, combine body and tail, and create one PNG per trait or body/head preset. Head surface variants remain grouped by head; hairstyles become a separate Hair category. Replacement heads include finishes but no redundant solid-color variants. Removed and replaced outputs remain recoverable in the user's Trash.
 
 Each finished folder includes a manifest, layering notes, validation results, and a portable `Preview.html` that assembles the PNGs without a server. Validation checks dimensions, transparency format, checksums, file references, and image decoding. The exporter never accesses editor bookmarks or browser storage. Generated images, local manifests, backup files, and reference studies are excluded from Git; the rendering and post-processing code is tracked.
+
+## Avatar compression
+
+`showroom-avatar.js` loads the character models from `assets/models/avatars-optimized`,
+which are Draco-compressed copies of the Blender exports in `assets/models/drifmaker`
+and `assets/models/drilady` (Drifella 67 MB to 13 MB, Drilady 129 MB to 16 MB). After
+rebuilding any character file, regenerate the copies and bump the `?v=` in
+`showroom-avatar.js`:
+
+```sh
+node scripts/showroom-assets/compress-avatars.mjs
+```
+
+The step keeps every node, name, material, joint and animation clip, so wardrobe
+parts still toggle by name.

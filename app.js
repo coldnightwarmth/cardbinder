@@ -1862,7 +1862,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-39"),
+    import("./showroom.js?v=showroom-controls-40"),
     import("./showroom-hand.js?v=10"),
     createShowroomBridge(),
   ]);

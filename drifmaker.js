@@ -8,7 +8,7 @@ import {POSES,PORTRAIT_POSES,normalizePose,normalizePortraitPose} from './drifma
 import {randomizeLook,exportRarity,importRarity,rarityCategory} from './drifmaker-rarity.mjs?v=22';
 import {createRarityEditor} from './drifmaker-rarity-controls.mjs?v=22';
 import * as THREE from 'three';
-import {createShowroomAvatar} from './showroom-avatar.js?v=41';
+import {createShowroomAvatar} from './showroom-avatar.js?v=42';
 import {BODY_COLORS,BODY_STYLES,BODY_STYLE_COLORS,LEG_OVERRIDE_TOPS,isOriginalHead,EAR_COMPATIBLE_HEADS,PORTRAIT_BACKGROUNDS,CATEGORIES,DEFAULT_APPEARANCE,normalizeAppearance,loadAppearance,characterId,characterCategories,characterDefaults,DRILADY_DEFAULT_APPEARANCE,usesBaseHead,headAllowsEars,topOverridesLegs} from './drifmaker-config.mjs?v=23';
 import {PORTRAIT_COMPOSITION,createPortraitAvatar,configurePortraitCamera,capturePortrait,portraitPoseComposition} from './drifmaker-portrait.mjs?v=10';
 import {createDrifmakerEnvironment} from './drifmaker-lighting.mjs?v=1';

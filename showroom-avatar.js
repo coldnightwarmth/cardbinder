@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from './vendor/GLTFLoader.js?v=three-r165-gltf-1';
+import {DRACOLoader} from './vendor/DRACOLoader.js?v=three-r165-draco-1';
 import {mergeAvatarParts} from './showroom-avatar-parts.mjs?v=1';
 import {createAvatarAppearance} from './drifmaker-avatar.mjs?v=24';
 import {normalizePose,normalizePoseTime} from './drifmaker-poses.mjs?v=5';
@@ -7,11 +8,15 @@ import {characterId,normalizeAppearance} from './drifmaker-config.mjs?v=23';
 const assets=new Map();
 function asset(character='drifella'){
  if(!assets.has(character))assets.set(character,(async()=>{
-  const loader=new GLTFLoader(),load=path=>loader.loadAsync(new URL(path,import.meta.url).href);
+  // The character files are Draco-compressed copies of the Blender exports
+  // (scripts/showroom-assets/compress-avatars.mjs): same nodes, names, rig and
+  // clips at roughly a fifth of the size (Drifella 67 MB -> 13 MB, Drilady 129 MB -> 16 MB).
+  const draco=new DRACOLoader().setDecoderPath(new URL('./vendor/draco/r165/',import.meta.url).href);
+  const loader=new GLTFLoader().setDRACOLoader(draco),load=path=>loader.loadAsync(new URL(path,import.meta.url).href);
   const paths=character==='drilady'
-   ? ['./assets/models/drilady/drilady-base.glb?v=8','./assets/models/drilady/drilady-archive.glb?v=3','./assets/models/drilady/drilady-collection-wave.glb?v=2','./assets/models/drilady/drilady-bunny-study.glb?v=1']
-   : ['./assets/models/drifmaker/drifella-customizable.glb?v=16','./assets/models/drifmaker/drifella-collection-wave.glb?v=1'];
-  const [base,...packs]=await Promise.all(paths.map(load));
+   ? ['./assets/models/avatars-optimized/drilady-base.glb?v=8','./assets/models/avatars-optimized/drilady-archive.glb?v=3','./assets/models/avatars-optimized/drilady-collection-wave.glb?v=2','./assets/models/avatars-optimized/drilady-bunny-study.glb?v=1']
+   : ['./assets/models/avatars-optimized/drifella-customizable.glb?v=16','./assets/models/avatars-optimized/drifella-collection-wave.glb?v=1'];
+  const [base,...packs]=await Promise.all(paths.map(load));draco.dispose();
   for(const pack of packs)mergeAvatarParts(base.scene,pack.scene);
   return base;
  })().catch(error=>{assets.delete(character);throw error;}));

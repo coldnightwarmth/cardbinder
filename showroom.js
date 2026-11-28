@@ -14,6 +14,7 @@ import { createShowroomPortal } from './showroom-portal.js?v=8';
 import { createShowroomSpeech } from './showroom-speech.js?v=7';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { createResolutionBudget, createShowroomQuality } from './showroom-performance.mjs?v=2';
+import { createContactShadows } from './showroom-contact-shadows.mjs?v=1';
 import { createShowroomRipples } from './showroom-ripples.js?v=players-1';
 import { createShowroomNameplate } from './showroom-nameplate.js?v=compact-3';
 import { createShowroomStars } from './showroom-stars.js?v=subfloor-2';
@@ -359,6 +360,7 @@ export async function initShowroom(bridge) {
   const IDLE_FRAME_MS=46;
   // Additive star sprites are pure overdraw; thin them out on tiers that are struggling.
   const STAR_COUNT_BY_TIER=[14000,24000,36000];
+  const contactShadows=createContactShadows({scene,onChange:()=>{sceneDirty=true;}});
   let showroomBuffersSuspended=false;
   function suspendShowroomBuffers() {
     if(showroomBuffersSuspended)return;
@@ -661,52 +663,6 @@ export async function initShowroom(bridge) {
     } catch(error){display?.dispose();console.warn('Unable to load the Drifella slab stand',error);}
     finally{drifellaSlabLoading=false;}
   }
-  // Soft contact shadows ground the binders on the tabletops. One instanced
-  // quad per binder, a single draw call, left out of the floor reflection.
-  const contactShadows=(()=>{
-    const size=128,inner=86,canvas=document.createElement('canvas');canvas.width=canvas.height=size;
-    const ctx=canvas.getContext('2d'),image=ctx.createImageData(size,size);
-    // Alpha falls off with distance from the object's footprint (the inner box).
-    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-      const dx=Math.max(0,Math.abs(x+.5-size/2)-inner/2),dy=Math.max(0,Math.abs(y+.5-size/2)-inner/2);
-      const falloff=Math.max(0,1-Math.hypot(dx,dy)/((size-inner)/2));
-      image.data[(y*size+x)*4+3]=Math.round(255*falloff*falloff);
-    }
-    ctx.putImageData(image,0,0);
-    const texture=new THREE.CanvasTexture(canvas);
-    const mesh=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
-      new THREE.MeshBasicMaterial({map:texture,color:0x000000,transparent:true,opacity:.6,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}),512);
-    mesh.count=0;mesh.frustumCulled=false;mesh.renderOrder=1;mesh.name='showroom-contact-shadows';
-    mesh.userData.excludeFloorReflection=true;scene.add(mesh);
-    const matrices=[],bounds=new THREE.Box3(),hidden=new THREE.Matrix4().makeScale(0,0,0);
-    const spread=size/inner;
-    return {
-      add(object,y=.8337){
-        if(mesh.count>=512)return -1;
-        bounds.setFromObject(object);
-        if(bounds.isEmpty())return -1;
-        const matrix=new THREE.Matrix4().compose(
-          new THREE.Vector3((bounds.min.x+bounds.max.x)/2,y,(bounds.min.z+bounds.max.z)/2),
-          new THREE.Quaternion(),
-          new THREE.Vector3((bounds.max.x-bounds.min.x)*spread,1,(bounds.max.z-bounds.min.z)*spread));
-        const index=mesh.count++;matrices[index]=matrix;
-        mesh.setMatrixAt(index,matrix);mesh.instanceMatrix.needsUpdate=true;return index;
-      },
-      move(index,object,y=.8337){
-        if(!(index>=0)||!matrices[index])return;
-        object.updateMatrixWorld(true);bounds.setFromObject(object);
-        matrices[index].compose(
-          new THREE.Vector3((bounds.min.x+bounds.max.x)/2,y,(bounds.min.z+bounds.max.z)/2),
-          new THREE.Quaternion(),
-          new THREE.Vector3((bounds.max.x-bounds.min.x)*spread,1,(bounds.max.z-bounds.min.z)*spread));
-        mesh.setMatrixAt(index,matrices[index]);mesh.instanceMatrix.needsUpdate=true;
-      },
-      show(index,visible){
-        if(!(index>=0)||!matrices[index])return;
-        mesh.setMatrixAt(index,visible?matrices[index]:hidden);mesh.instanceMatrix.needsUpdate=true;sceneDirty=true;
-      },
-    };
-  })();
   function addBinder(entry) {
     const side=entry.collectionId ? 1 : -1;
     const occupied=new Set(binders.filter(item=>item.side===side).map(item=>item.seatIndex));
@@ -731,7 +687,7 @@ export async function initShowroom(bridge) {
     group.updateMatrix();group.matrixAutoUpdate=false;
     const nameplate=createShowroomNameplate(entry,side,z);freezeModel(nameplate);scene.add(nameplate);
     const item={group,model,nameplate,entry,side,seatIndex:i,home:group.position.clone(),rotation:group.quaternion.clone()};binders.push(item);
-    group.updateMatrixWorld(true);item.shadowIndex=contactShadows.add(group);
+    item.shadowIndex=contactShadows.add(group);
     group.traverse(o=>o.userData.binder=item);
     if(entry.walletAddress===sunSlabWallet)void addSunSlab(item);
     if(entry.walletAddress?.startsWith('7A5BtUh'))void addDrifellaSlab(item);
@@ -1133,8 +1089,8 @@ export async function initShowroom(bridge) {
     // An earlier blocked request never prevents a fresh scene click retry.
     lock();
   };
-  const moveEase={forward:0,right:0};
   function move(dt) {
+      const moveEase=move.ease||(move.ease={forward:0,right:0});
       if(columns.selecting){moveEase.forward=moveEase.right=0;return;}
       const forwardInput=THREE.MathUtils.clamp(
         Number(keys.has('KeyW'))-Number(keys.has('KeyS'))-touchMove.y,
@@ -1147,7 +1103,8 @@ export async function initShowroom(bridge) {
       // Ease into and out of a walk (about a tenth of a second) so starts and
       // stops have weight instead of snapping to full speed.
       const pressing=Math.hypot(forwardInput,rightInput)>.001;
-      const ease=1-Math.exp(-dt*(pressing?15:11));
+      // A long frame (a hitch, or a tab waking up) applies the input directly.
+      const ease=dt>=.25?1:1-Math.exp(-dt*(pressing?15:11));
       moveEase.forward+=(forwardInput-moveEase.forward)*ease;
       moveEase.right+=(rightInput-moveEase.right)*ease;
       const forward=moveEase.forward,right=moveEase.right;
@@ -1202,7 +1159,7 @@ export async function initShowroom(bridge) {
     }
     if(!active && (document.pointerLockElement===canvas || fallback || touchMode)) {
       move(dt);
-    } else moveEase.forward=moveEase.right=0;
+    } else if(move.ease)move.ease.forward=move.ease.right=0;
     if(!active&&!busy){camera.position.y=verticalMovement.update(dt,keys.has('ControlLeft')||keys.has('ControlRight'));camera.userData.locomotion=verticalMovement.pose;}
     portal.place(tables);
     speech.update(now,camera,document.pointerLockElement===canvas || touchMode || dragging ? center : mousePoint,!active && !busy && !portal.inside);
