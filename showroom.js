@@ -96,7 +96,14 @@ export async function initShowroom(bridge) {
   // Nearest-neighbor presentation includes the portal without another render pass.
   // Expanded binders and card viewers retain their independent full-res canvases.
   let ritualCameraMode=null;
-  const showroomPixelRatio=ratio=>ritualPixelRatio(ritualCameraMode,devicePixelRatio,Math.max(.6,ratio/showroomMaxRatio*.75));
+  // The canvas is presented with nearest-neighbour scaling. When one rendered
+  // pixel covers a whole number of device pixels the blocks are all the same size
+  // and stop shimmering as the camera turns, so snap to that grid whenever a
+  // block is at least two device pixels wide. (At 1x density the nearest whole
+  // number is one device pixel, which would remove the pixelated look, so 1x
+  // screens keep the original 0.75 ratio.)
+  const snapPixelGrid=ratio=>{const block=Math.round(devicePixelRatio/ratio);return block>=2?devicePixelRatio/block:ratio;};
+  const showroomPixelRatio=ratio=>ritualPixelRatio(ritualCameraMode,devicePixelRatio,snapPixelGrid(Math.max(.6,ratio/showroomMaxRatio*.75)));
   canvas.style.imageRendering='pixelated';
   renderer.setPixelRatio(showroomPixelRatio(resolution.ratio)); renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -348,7 +355,10 @@ export async function initShowroom(bridge) {
       outline.visible=visible;stars.object.visible=true;evilTableGhost.visible=ghostVisible;portal.surface.visible=portalVisible;
     }
   };
-  let sceneDirty=true, multiplayerDirty=false;
+  let sceneDirty=true, multiplayerDirty=false, lastViewKey=NaN, lastDrawAt=0;
+  const IDLE_FRAME_MS=46;
+  // Additive star sprites are pure overdraw; thin them out on tiers that are struggling.
+  const STAR_COUNT_BY_TIER=[14000,24000,36000];
   let showroomBuffersSuspended=false;
   function suspendShowroomBuffers() {
     if(showroomBuffersSuspended)return;
@@ -651,6 +661,52 @@ export async function initShowroom(bridge) {
     } catch(error){display?.dispose();console.warn('Unable to load the Drifella slab stand',error);}
     finally{drifellaSlabLoading=false;}
   }
+  // Soft contact shadows ground the binders on the tabletops. One instanced
+  // quad per binder, a single draw call, left out of the floor reflection.
+  const contactShadows=(()=>{
+    const size=128,inner=86,canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+    const ctx=canvas.getContext('2d'),image=ctx.createImageData(size,size);
+    // Alpha falls off with distance from the object's footprint (the inner box).
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      const dx=Math.max(0,Math.abs(x+.5-size/2)-inner/2),dy=Math.max(0,Math.abs(y+.5-size/2)-inner/2);
+      const falloff=Math.max(0,1-Math.hypot(dx,dy)/((size-inner)/2));
+      image.data[(y*size+x)*4+3]=Math.round(255*falloff*falloff);
+    }
+    ctx.putImageData(image,0,0);
+    const texture=new THREE.CanvasTexture(canvas);
+    const mesh=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
+      new THREE.MeshBasicMaterial({map:texture,color:0x000000,transparent:true,opacity:.6,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}),512);
+    mesh.count=0;mesh.frustumCulled=false;mesh.renderOrder=1;mesh.name='showroom-contact-shadows';
+    mesh.userData.excludeFloorReflection=true;scene.add(mesh);
+    const matrices=[],bounds=new THREE.Box3(),hidden=new THREE.Matrix4().makeScale(0,0,0);
+    const spread=size/inner;
+    return {
+      add(object,y=.8337){
+        if(mesh.count>=512)return -1;
+        bounds.setFromObject(object);
+        if(bounds.isEmpty())return -1;
+        const matrix=new THREE.Matrix4().compose(
+          new THREE.Vector3((bounds.min.x+bounds.max.x)/2,y,(bounds.min.z+bounds.max.z)/2),
+          new THREE.Quaternion(),
+          new THREE.Vector3((bounds.max.x-bounds.min.x)*spread,1,(bounds.max.z-bounds.min.z)*spread));
+        const index=mesh.count++;matrices[index]=matrix;
+        mesh.setMatrixAt(index,matrix);mesh.instanceMatrix.needsUpdate=true;return index;
+      },
+      move(index,object,y=.8337){
+        if(!(index>=0)||!matrices[index])return;
+        object.updateMatrixWorld(true);bounds.setFromObject(object);
+        matrices[index].compose(
+          new THREE.Vector3((bounds.min.x+bounds.max.x)/2,y,(bounds.min.z+bounds.max.z)/2),
+          new THREE.Quaternion(),
+          new THREE.Vector3((bounds.max.x-bounds.min.x)*spread,1,(bounds.max.z-bounds.min.z)*spread));
+        mesh.setMatrixAt(index,matrices[index]);mesh.instanceMatrix.needsUpdate=true;
+      },
+      show(index,visible){
+        if(!(index>=0)||!matrices[index])return;
+        mesh.setMatrixAt(index,visible?matrices[index]:hidden);mesh.instanceMatrix.needsUpdate=true;sceneDirty=true;
+      },
+    };
+  })();
   function addBinder(entry) {
     const side=entry.collectionId ? 1 : -1;
     const occupied=new Set(binders.filter(item=>item.side===side).map(item=>item.seatIndex));
@@ -675,6 +731,7 @@ export async function initShowroom(bridge) {
     group.updateMatrix();group.matrixAutoUpdate=false;
     const nameplate=createShowroomNameplate(entry,side,z);freezeModel(nameplate);scene.add(nameplate);
     const item={group,model,nameplate,entry,side,seatIndex:i,home:group.position.clone(),rotation:group.quaternion.clone()};binders.push(item);
+    group.updateMatrixWorld(true);item.shadowIndex=contactShadows.add(group);
     group.traverse(o=>o.userData.binder=item);
     if(entry.walletAddress===sunSlabWallet)void addSunSlab(item);
     if(entry.walletAddress?.startsWith('7A5BtUh'))void addDrifellaSlab(item);
@@ -776,7 +833,7 @@ export async function initShowroom(bridge) {
         if(item.entry.walletAddress===sunSlabWallet && sunSlab){exhibitBudget.unregister(sunSlab.group);scene.remove(sunSlab.group);sunSlab.dispose();sunSlab=null;}
         if(item.entry.walletAddress?.startsWith('7A5BtUh') && drifellaSlab){exhibitBudget.unregister(drifellaSlab.group);scene.remove(drifellaSlab.group);drifellaSlab.dispose();drifellaSlab=null;}
         item.removed=true;scene.remove(item.group,item.nameplate);disposeModel(item.model);disposeModel(item.nameplate);
-        warmed.delete(item);addresses.delete(item.entry.walletAddress);binders.splice(i,1);
+        warmed.delete(item);addresses.delete(item.entry.walletAddress);contactShadows.show(item.shadowIndex,false);binders.splice(i,1);
       }
       await multiplayer.registerSeats([...eligible.keys()]);
       const sharedSeats=multiplayer.seats;
@@ -936,7 +993,7 @@ export async function initShowroom(bridge) {
   }
   async function open(item) {
     if(active || busy) return;
-    active=item;busy=true; openBinderButton.hidden=true; leave.hidden=true; keys.clear(); releaseTouchInputs(); document.exitPointerLock?.(); outline.visible=false;
+    active=item;busy=true;contactShadows.show(item.shadowIndex,false); openBinderButton.hidden=true; leave.hidden=true; keys.clear(); releaseTouchInputs(); document.exitPointerLock?.(); outline.visible=false;
     status.textContent='Opening binder…';
     try {
       await bridge.open(item.entry);
@@ -950,7 +1007,7 @@ export async function initShowroom(bridge) {
       status.textContent='Browse the binder · Back to table to keep exploring';
     } catch (error) {
       console.warn("Showroom binder could not load", error);
-      await tween(item,true); bridge.close(); active=null;
+      await tween(item,true); bridge.close(); active=null;contactShadows.show(item.shadowIndex,true);
       status.textContent='This binder could not load. Click it to retry.';
     } finally {busy=false;}
   }
@@ -997,6 +1054,7 @@ export async function initShowroom(bridge) {
     const item=active;
     restoreShowroomBuffers();
     item.group.position.copy(item.home); item.group.quaternion.copy(item.rotation); item.group.updateMatrix();
+    contactShadows.show(item.shadowIndex,true);
     const shade=item.model?.userData.showroomCoverShade;
     for(const entry of shade?.materials || []) {
       entry.material.color.copy(entry.originalColor).multiplyScalar(shade.restScale);
@@ -1075,19 +1133,27 @@ export async function initShowroom(bridge) {
     // An earlier blocked request never prevents a fresh scene click retry.
     lock();
   };
+  const moveEase={forward:0,right:0};
   function move(dt) {
-      if(columns.selecting)return;
-      const forward=THREE.MathUtils.clamp(
+      if(columns.selecting){moveEase.forward=moveEase.right=0;return;}
+      const forwardInput=THREE.MathUtils.clamp(
         Number(keys.has('KeyW'))-Number(keys.has('KeyS'))-touchMove.y,
         -1,1,
       );
-      const right=THREE.MathUtils.clamp(
+      const rightInput=THREE.MathUtils.clamp(
         Number(keys.has('KeyD'))-Number(keys.has('KeyA'))+touchMove.x,
         -1,1,
       );
+      // Ease into and out of a walk (about a tenth of a second) so starts and
+      // stops have weight instead of snapping to full speed.
+      const pressing=Math.hypot(forwardInput,rightInput)>.001;
+      const ease=1-Math.exp(-dt*(pressing?15:11));
+      moveEase.forward+=(forwardInput-moveEase.forward)*ease;
+      moveEase.right+=(rightInput-moveEase.right)*ease;
+      const forward=moveEase.forward,right=moveEase.right;
       const norm=Math.hypot(forward,right);
-      if(norm<.001)return;
-      if(poseState.value.emote)cancelPose();
+      if(norm<.015){if(!pressing)moveEase.forward=moveEase.right=0;return;}
+      if(pressing&&poseState.value.emote)cancelPose();
       const amount=Math.min(1,norm);
       const speed=dt*2.7*((keys.has('ControlLeft')||keys.has('ControlRight')) ? .45 : 1)*(keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.25 : 1)*amount/norm, yaw=camera.rotation.y;
       const dx=(right*Math.cos(yaw)-forward*Math.sin(yaw))*speed;
@@ -1125,6 +1191,7 @@ export async function initShowroom(bridge) {
       const nextQuality=quality.sample(frameMs);
       if(nextQuality){
         qualitySettings=nextQuality;floorReflectionSize=nextQuality.reflectionSize;
+        stars.object?.geometry?.setDrawRange(0,STAR_COUNT_BY_TIER[nextQuality.tier]??Infinity);
         if(!showroomBuffersSuspended)floor.getRenderTarget().setSize(floorReflectionSize,floorReflectionSize);
         floor.material.uniforms.texel.value.set(1/floorReflectionSize,1/floorReflectionSize);
         reflectionReady=false;sceneDirty=true;
@@ -1135,7 +1202,7 @@ export async function initShowroom(bridge) {
     }
     if(!active && (document.pointerLockElement===canvas || fallback || touchMode)) {
       move(dt);
-    }
+    } else moveEase.forward=moveEase.right=0;
     if(!active&&!busy){camera.position.y=verticalMovement.update(dt,keys.has('ControlLeft')||keys.has('ControlRight'));camera.userData.locomotion=verticalMovement.pose;}
     portal.place(tables);
     speech.update(now,camera,document.pointerLockElement===canvas || touchMode || dragging ? center : mousePoint,!active && !busy && !portal.inside);
@@ -1169,7 +1236,13 @@ export async function initShowroom(bridge) {
       openBinderButton.setAttribute('aria-label',`Open ${hovered.entry.label || hovered.entry.walletAddress || 'binder'}`);
     }
 
-    if(!document.hidden && (!active || busy || sceneDirty || multiplayerDirty)) {
+    // Standing still with nothing changing, the only motion left is sky, stars
+    // and the ghost, which read the same at ~20 fps. Skip the frames in between.
+    const viewKey=camera.position.x*3.1+camera.position.y*5.3+camera.position.z*7.7+camera.quaternion.x*11.3+camera.quaternion.y*13.1+camera.quaternion.w*17.9;
+    const restingView=!busy&&!sceneDirty&&!multiplayerDirty&&Math.abs(viewKey-lastViewKey)<1e-7;
+    lastViewKey=viewKey;
+    if(!document.hidden && (!active || busy || sceneDirty || multiplayerDirty) && !(restingView && now-lastDrawAt<IDLE_FRAME_MS)) {
+      lastDrawAt=now;
       if(!portal.inside&&camera.position.y<=1.67)ripples.update(now,camera);
       floor.material.uniforms.rippleTime.value=now*.001;
       evilTableGhost.material.uniforms.time.value=now*.001;
@@ -1201,6 +1274,7 @@ export async function initShowroom(bridge) {
       }
       clearBinder.home.copy(clearBinder.group.position);
       clearBinder.rotation.copy(clearBinder.group.quaternion);
+      contactShadows.move(clearBinder.shadowIndex,clearBinder.group);
       freezeModel(display);scene.add(display);exhibitBudget.register(display);sceneDirty=true;
     } catch(error) { console.warn('Unable to load the Dratini table display',error); }
   }
