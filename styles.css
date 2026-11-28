@@ -4,7 +4,7 @@
   --bg-b: #201b0f;
   --text: rgba(238, 237, 229, 0.9);
   --muted: rgba(238, 237, 229, 0.48);
-  --button-bg: rgba(18, 18, 16, 0.58);
+  --button-bg: rgba(18, 18, 16, 0.76);
   --button-border: rgba(255, 255, 255, 0.2);
   --button-shadow: 0 10px 30px rgba(0, 0, 0, 0.34);
   --accent: #d7b454;
@@ -109,7 +109,7 @@ body.is-light {
   --bg-b: #f8f4e8;
   --text: rgba(28, 27, 24, 0.86);
   --muted: rgba(28, 27, 24, 0.5);
-  --button-bg: rgba(255, 255, 255, 0.6);
+  --button-bg: rgba(255, 255, 255, 0.8);
   --button-border: rgba(31, 28, 20, 0.18);
   --button-shadow: 0 8px 22px rgba(44, 35, 16, 0.14);
 }
@@ -276,7 +276,6 @@ body.is-light #cardCanvas {
   place-items: center;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  backdrop-filter: blur(16px);
   overflow: hidden;
   transform:
     var(--ui-button-anchor-transform)
@@ -565,7 +564,6 @@ body.traits-open .trait-panel {
     linear-gradient(145deg, rgba(255, 255, 255, 0.072), rgba(255, 255, 255, 0.018)),
     rgba(15, 14, 12, 0.46);
   box-shadow: 0 14px 28px rgba(0, 0, 0, 0.18);
-  backdrop-filter: blur(14px);
   cursor: pointer;
   text-align: left;
   transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
@@ -956,7 +954,6 @@ body.is-gallery:not(.is-binder-view) .gallery-grid * {
   font-weight: 500;
   letter-spacing: 0;
   line-height: 1;
-  backdrop-filter: blur(16px);
 }
 
 .gallery-clear-filters-button {
@@ -3864,7 +3861,6 @@ body.is-gallery .gallery-view-toggle:not([hidden]) {
   display: block;
   padding: 2px;
   cursor: pointer;
-  backdrop-filter: blur(14px);
 }
 
 .switch-thumb {

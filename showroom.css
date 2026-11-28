@@ -28,10 +28,10 @@ body.showroom { background:#151718; }
 #showroomTop .showroom-title strong { font-size:24px; font-weight:450; letter-spacing:-.055em; line-height:1.3; }
 #showroomTop .showroom-title span { margin-top:4px; font-size:11px; letter-spacing:.025em; opacity:.58; text-shadow:none; }
 #showroomHud { color:#e8e9ec; -webkit-font-smoothing:antialiased; }
-#showroomHud button, #showroomHud a { border-radius:24px; padding:10px 17px; font-size:11px; font-weight:500; letter-spacing:.025em; border-color:#ffffff1a; background:#252a3273; backdrop-filter:blur(18px); box-shadow:0 4px 20px #0000000a; transition:background .18s, border-color .18s; }
+#showroomHud button, #showroomHud a { border-radius:24px; padding:10px 17px; font-size:11px; font-weight:500; letter-spacing:.025em; border-color:#ffffff1a; background:#252a32c4; box-shadow:0 4px 20px #0000000a; transition:background .18s, border-color .18s; }
 #showroomHud button:hover, #showroomHud a:hover { background:#424953ab; border-color:#ffffff4d; }
 #showroomHud button:focus-visible, #showroomHud a:focus-visible { outline:2px solid #c9b58c; outline-offset:4px; }
-#showroomHint { bottom:26px; display:flex; align-items:center; gap:20px; border:1px solid #ffffff12; padding:7px 8px 7px 20px; border-radius:32px; background:#252a3273; backdrop-filter:blur(18px); font-size:11px; letter-spacing:.01em; }
+#showroomHint { bottom:26px; display:flex; align-items:center; gap:20px; border:1px solid #ffffff12; padding:7px 8px 7px 20px; border-radius:32px; background:#252a32c4; font-size:11px; letter-spacing:.01em; }
 #showroomEnter { background:#e5ddcf !important; color:#272a2c !important; }
 #showroomCrosshair { width:4px; height:4px; opacity:.65; box-shadow:0 0 0 4px #ffffff09; }
 .showroom.is-light #showroomHud { color:#333a40; }
@@ -80,10 +80,8 @@ body.showroom { background:#151718; }
   inset:7px;
   border-radius:50%;
   border:1px solid #ffffff38;
-  background:radial-gradient(circle at 38% 32%,#ffffff20,#13182066 68%);
+  background:radial-gradient(circle at 38% 32%,#ffffff26,#131820a6 68%);
   box-shadow:inset 0 0 24px #00000026,0 8px 30px #00000024;
-  backdrop-filter:blur(10px);
-  -webkit-backdrop-filter:blur(10px);
 }
 #showroomTouchJoystickThumb {
   position:absolute;

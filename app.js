@@ -632,6 +632,8 @@ const CARD_EFFECT_VIEW_TRANSITION_FADE_MS = 260;
 const CARD_EFFECT_TEXTURE_FADE_MS = 180;
 const DISPLAY_TEXTURE_ANISOTROPY = 4;
 const CARD_IDLE_HEARTBEAT_FRAMES = 12;
+const CARD_FLICK_MAX_SPIN = 26;
+const CARD_FLICK_CARRY_SECONDS = 0.24;
 const BINDER_ENVIRONMENT_INTENSITY = 0.3;
 const SITE_FONT_STACK = "Optima, Candara, \"Lucida Sans\", \"Lucida Grande\", \"Trebuchet MS\", Arial, sans-serif";
 const UI_BUTTON_TILT_SELECTOR = ".icon-button, .gallery-clear-filters-button";
@@ -2593,7 +2595,40 @@ function resetUiButtonTilt(button) {
   button.style.removeProperty("--ui-button-shine-y");
 }
 
+// Arrow keys turn binder pages and step through cards; Escape backs out of the
+// card view. Keys are routed through the on-screen buttons so every guard those
+// buttons already apply (busy turns, disabled states, hidden controls) holds.
+function handleNavigationKeydown(event) {
+  if (IS_SHOWROOM || event.defaultPrevented || event.repeat && event.key === "Escape") return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!["ArrowLeft", "ArrowRight", "Escape"].includes(event.key)) return;
+  if (binderOrderEditorOpen || traitSearchOpen || screensaverActive) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest(
+    "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='dialog'], [role='listbox'], .binder-cover-editor, .binder-order-editor, .wallet-search-panel",
+  )) {
+    return;
+  }
+  const press = (button) => {
+    if (!button || button.disabled || button.hidden) return false;
+    if (button.getAttribute("aria-disabled") === "true" || button.offsetParent === null) return false;
+    button.click();
+    return true;
+  };
+  let handled = false;
+  if (galleryOpen && isBinderMode) {
+    if (event.key === "ArrowRight") handled = press(els.binderNextPageButton);
+    else if (event.key === "ArrowLeft") handled = press(els.binderPreviousPageButton);
+  } else if (!galleryOpen) {
+    if (event.key === "ArrowRight") handled = press(els.nextButton);
+    else if (event.key === "ArrowLeft") handled = press(els.previousButton);
+    else if (event.key === "Escape") handled = press(els.cardBinderReturnButton);
+  }
+  if (handled) event.preventDefault();
+}
+
 function initEvents() {
+  document.addEventListener("keydown", handleNavigationKeydown);
   document.addEventListener("touchend", suppressDoubleTapZoom, { passive: false });
   document.addEventListener("gesturestart", preventBrowserZoomGesture, { passive: false, capture: true });
   document.addEventListener("gesturechange", preventBrowserZoomGesture, { passive: false, capture: true });
@@ -21136,7 +21171,14 @@ function onCardPointerMove(event) {
     return;
   }
 
-  targetRotationY = dragState.rotationY + dx * 0.008;
+  const nextRotationY = dragState.rotationY + dx * 0.008;
+  // Track how fast the card is being spun so a flick can carry on after release.
+  const moveTime = performance.now();
+  const elapsed = Math.max(1, moveTime - (dragState.lastMoveTime || moveTime - 16));
+  const instantVelocity = (nextRotationY - targetRotationY) / elapsed * 1000;
+  dragState.spinVelocity = (dragState.spinVelocity || 0) * 0.6 + instantVelocity * 0.4;
+  dragState.lastMoveTime = moveTime;
+  targetRotationY = nextRotationY;
   targetRotationX = clamp(dragState.rotationX + dy * 0.008, -1.2, 1.2);
 }
 
@@ -21165,8 +21207,16 @@ function onCardPointerUp(event) {
   }
   if (!isTouchLikePointer(event)) updateCardEffectPointerFromEvent(event);
   if (!isCardPanMode()) {
+    // Settle face-forward, but in the direction the card was already travelling:
+    // a flick, or a release past the half-turn, completes the spin instead of
+    // unwinding. animateCard folds whole turns back to zero once it lands.
+    const releasedRecently = performance.now() - (finishedDrag.lastMoveTime || 0) < 90;
+    const spinVelocity = releasedRecently
+      ? clamp(finishedDrag.spinVelocity || 0, -CARD_FLICK_MAX_SPIN, CARD_FLICK_MAX_SPIN)
+      : 0;
+    const projectedRotationY = targetRotationY + spinVelocity * CARD_FLICK_CARRY_SECONDS;
     targetRotationX = 0;
-    targetRotationY = 0;
+    targetRotationY = Math.round(projectedRotationY / (Math.PI * 2)) * Math.PI * 2;
   } else if (!isTouchLikePointer(event)) {
     updateIndividualCardHoverTiltTarget(event);
   }
@@ -22372,6 +22422,11 @@ function animateCard(now = performance.now()) {
   updateSmoothZoom();
   currentRotationX += (targetRotationX - currentRotationX) * cardEase(0.14);
   currentRotationY += (targetRotationY - currentRotationY) * cardEase(0.14);
+  if (!dragState && targetRotationY !== 0 && Math.abs(currentRotationY - targetRotationY) < 0.002) {
+    // A completed whole turn looks identical to zero; fold it back.
+    currentRotationY -= targetRotationY;
+    targetRotationY = 0;
+  }
   updateIndividualCardHoverTilt();
   cardGroup.rotation.x = currentRotationX + individualCardHoverTiltX;
   cardGroup.rotation.y = currentRotationY + individualCardHoverTiltY + cardShuffleSpinY;
