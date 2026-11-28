@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from './vendor/GLTFLoader.js';
-import { DRACOLoader } from './vendor/DRACOLoader.js';
+import { GLTFLoader } from './vendor/GLTFLoader.js?v=three-r165-gltf-1';
+import { DRACOLoader } from './vendor/DRACOLoader.js?v=three-r165-draco-1';
 
 export async function createShowroomAngelgotchi() {
   const draco=new DRACOLoader().setDecoderPath(new URL('./vendor/draco/r165/',import.meta.url).href);

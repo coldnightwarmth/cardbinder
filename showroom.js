@@ -19,7 +19,7 @@ import { createShowroomNameplate } from './showroom-nameplate.js?v=compact-3';
 import { createShowroomStars } from './showroom-stars.js?v=subfloor-2';
 
 import { Reflector } from './vendor/Reflector.js';
-import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+import { RoomEnvironment } from './vendor/RoomEnvironment.js?v=three-r165-room-env-1';
 
 import { seatFor, canWalkAt, facingStart } from './showroom-layout.mjs?v=collection-rows-1';
 
@@ -43,8 +43,8 @@ export async function initShowroom(bridge) {
     savedReturn=sessionStorage.getItem('cards:showroom-return') || '';
   } catch {}
   const returnTo=legacyReturn || savedReturn || document.referrer;
-  if(location.pathname!=='/show' || location.search || location.hash) {
-    history.replaceState(history.state,'','/show');
+  if(location.pathname!=='/show/' || location.search || location.hash) {
+    history.replaceState(history.state,'','/show/');
   }
   try {
     const destination=new URL(returnTo || '/',location.origin);

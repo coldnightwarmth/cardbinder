@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {GLTFLoader} from './vendor/GLTFLoader.js';
+import {GLTFLoader} from './vendor/GLTFLoader.js?v=three-r165-gltf-1';
 import {mergeAvatarParts} from './showroom-avatar-parts.mjs?v=1';
 import {createAvatarAppearance} from './drifmaker-avatar.mjs?v=24';
 import {normalizePose,normalizePoseTime} from './drifmaker-poses.mjs?v=5';

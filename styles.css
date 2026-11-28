@@ -3655,7 +3655,7 @@ body.is-light .binder-order-status.is-error {
   display: block;
   width: clamp(29px, 22.5%, 42px);
   aspect-ratio: 1;
-  background: url("./assets/ui/trade-sticker.png?v=binder-stickers-1") center / contain no-repeat;
+  background: url("./assets/ui/trade-sticker.webp?v=binder-stickers-2") center / contain no-repeat;
   content: "";
   filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.46));
   pointer-events: none;

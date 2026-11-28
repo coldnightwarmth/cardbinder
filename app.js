@@ -98,7 +98,7 @@ const COLLECTION_CONFIGS = {
     traitModule: getBrowserTraitConfig("cardnft1").module,
     traits: null,
     traitFiltersEnabled: true,
-    backImage: "./cardnft back.png",
+    backImage: "./cardnft-back.webp",
     coverEmblem: "assets/ui/cardnft1-logo-cover.webp?v=cardnft1-cover-1",
     coverEmblemAspect: 321 / 128,
     coverEmblemScale: 0.78,
@@ -630,6 +630,9 @@ const CARD_NFT_2_EFFECT_POINTER_EXTENT = 0.72;
 const CARD_NFT_2_EFFECT_EDGE_FADE_DISTANCE = 0.46;
 const CARD_EFFECT_VIEW_TRANSITION_FADE_MS = 260;
 const CARD_EFFECT_TEXTURE_FADE_MS = 180;
+const DISPLAY_TEXTURE_ANISOTROPY = 4;
+const CARD_IDLE_HEARTBEAT_FRAMES = 12;
+const BINDER_ENVIRONMENT_INTENSITY = 0.3;
 const SITE_FONT_STACK = "Optima, Candara, \"Lucida Sans\", \"Lucida Grande\", \"Trebuchet MS\", Arial, sans-serif";
 const UI_BUTTON_TILT_SELECTOR = ".icon-button, .gallery-clear-filters-button";
 const UI_BUTTON_TILT_HOVER_QUERY = "(hover: hover) and (pointer: fine)";
@@ -769,11 +772,11 @@ const BINDER_CARD_WIDTH = 1.38;
 const BINDER_CARD_HEIGHT = BINDER_CARD_WIDTH * (CARD_HEIGHT / CARD_WIDTH);
 const BINDER_CARD_RADIUS = BINDER_CARD_WIDTH * (CARD_RADIUS / CARD_WIDTH);
 const BINDER_TRADE_STICKER_TEXTURE_URL = new URL(
-  "./assets/ui/trade-sticker.png?v=binder-stickers-1",
+  "./assets/ui/trade-sticker.webp?v=binder-stickers-2",
   import.meta.url,
 ).href;
 const BINDER_LISTED_STICKER_TEXTURE_URL = new URL(
-  "./assets/ui/listed-sticker.png?v=binder-stickers-1",
+  "./assets/ui/listed-sticker.webp?v=binder-stickers-2",
   import.meta.url,
 ).href;
 const BINDER_STICKER_RIGHT_EDGE = BINDER_CARD_WIDTH * 0.54;
@@ -880,7 +883,7 @@ const BINDER_TABLE_DISPLAY_MODEL_SPECS = Object.freeze([
   }),
   Object.freeze({
     id: "thumbsup-grem",
-    url: new URL("./assets/models/table-display/thumbsup-grem.glb?v=table-display-1", import.meta.url).href,
+    url: new URL("./assets/models/showroom-optimized/gremlin-near.glb?v=table-display-2", import.meta.url).href,
     materialProfile: "matte-orange",
     scaleMultiplier: 0.9,
   }),
@@ -1445,6 +1448,15 @@ const MAX_INDIVIDUAL_CARD_MODEL_SOURCES = MEMORY_CONSTRAINED_DEVICE ? 1 : 3;
 const backTexturePromises = new Map();
 const backTextures = new Map();
 let allBackTexturesPreloadPromise = null;
+let cardFrameScale = 1;
+let cardLastRenderSignature = Number.NaN;
+let cardIdleFramesSkipped = 0;
+let cardLastFrameTime = 0;
+let binderEnvironmentTarget = null;
+let binderAmbientLight = null;
+let binderEnvironmentPromise = null;
+let traitUiPrewarmIntentSeen = false;
+let traitUiPrewarmPendingCollectionId = "";
 const binderIntroSpriteTexturePromises = new Map();
 let cardApplyToken = 0;
 let dragState = null;
@@ -1838,7 +1850,7 @@ async function init() {
   initializeWalletAuth().catch(() => {
     updateWalletAuthUi();
   });
-  preloadAllConfiguredBackTextures().catch(console.error);
+  // Other collections' backs load on demand through getBackTextureForAssetPath.
   if (!galleryOpen) startCardRenderLoop();
   if(window.cardSceneTransition?.arriving && galleryOpen) {
     await Promise.allSettled(binderVisibleIndexes.slice(0,BINDER_SIDE_SLOTS).map(index=>getBinderTexture(CARDS[index])));
@@ -2649,7 +2661,7 @@ function initEvents() {
     const enter = document.createElement("a");
     enter.className = "wallet-binder-directory-button wallet-showroom-link";
     enter.textContent = "Enter Show Room";
-    enter.href = "/show";
+    enter.href = "/show/";
     enter.addEventListener("click", () => {
       saveSessionViewState();
       try { sessionStorage.setItem("cards:showroom-return", location.pathname + location.search + location.hash); } catch {}
@@ -2782,6 +2794,12 @@ function initEvents() {
   els.traitSortSelect.addEventListener("blur", () => {
     setTraitSortPickerOpen(false);
   });
+  for (const control of [els.traitInfoButton, els.traitSortSelect, els.traitSearchButton]) {
+    if (!control) continue;
+    for (const type of ["pointerenter", "pointerdown", "focus"]) {
+      control.addEventListener(type, noteTraitUiIntent, { passive: true });
+    }
+  }
   els.traitSortSelect.addEventListener("keydown", (event) => {
     if ([" ", "ArrowDown", "ArrowUp"].includes(event.key)) {
       setTraitSortPickerOpen(true);
@@ -7224,8 +7242,17 @@ function revealPreparedTraitPanel(openToken) {
   });
 }
 
+function noteTraitUiIntent() {
+  if (traitUiPrewarmIntentSeen) return;
+  traitUiPrewarmIntentSeen = true;
+  scheduleTraitUiPrewarm(traitUiPrewarmPendingCollectionId || ACTIVE_COLLECTION_ID);
+}
+
 function scheduleTraitUiPrewarm(collectionId) {
   if (!COLLECTION_CONFIGS[collectionId]) return;
+  traitUiPrewarmPendingCollectionId = collectionId;
+  // Trait data is ~600 KB; fetch it only once the visitor reaches for a trait control.
+  if (!traitUiPrewarmIntentSeen && !traitsOpen && !traitInfoOpenRequested) return;
   if (
     traitUiPrewarmCollectionId === collectionId
     && (traitUiPrewarmIdleCallback || traitUiPrewarmTimer)
@@ -14310,6 +14337,7 @@ function initBinderScene() {
   binderCamera.up.set(0, 1, 0);
 
   const ambient = new THREE.HemisphereLight(0xffffff, 0x15110d, 1.38);
+  binderAmbientLight = ambient;
   binderScene.add(ambient);
 
   const key = new THREE.DirectionalLight(0xffefd1, 2.15);
@@ -14343,6 +14371,43 @@ function initBinderScene() {
   warmBinderInteractionGeometry();
   warmCachedBinderBackTextures();
   resizeBinderRenderer();
+  scheduleBinderEnvironment();
+}
+
+// A soft studio environment gives clearcoat on cards, covers and table props
+// something to reflect, so highlights travel across them as pages move. It is
+// built once, off the critical path, and the scene simply re-renders with it.
+function scheduleBinderEnvironment() {
+  if (binderEnvironmentTarget || binderEnvironmentPromise) return;
+  // Environment lookups roughly double the per-pixel cost of the card material,
+  // so phones and low-memory devices keep the plain three-light setup.
+  if (MEMORY_CONSTRAINED_DEVICE || window.matchMedia?.("(pointer: coarse)")?.matches) return;
+  const build = () => {
+    binderEnvironmentPromise = import("./vendor/RoomEnvironment.js?v=three-r165-room-env-1")
+      .then(({ RoomEnvironment }) => {
+        if (!binderRenderer || !binderScene) return null;
+        const room = new RoomEnvironment();
+        const pmrem = new THREE.PMREMGenerator(binderRenderer);
+        binderEnvironmentTarget = pmrem.fromScene(room, 0.04);
+        room.dispose();
+        pmrem.dispose();
+        binderScene.environment = binderEnvironmentTarget.texture;
+        binderScene.environmentIntensity = BINDER_ENVIRONMENT_INTENSITY;
+        // The environment adds diffuse fill of its own; trim the hemisphere light so art keeps its contrast.
+        if (binderAmbientLight) binderAmbientLight.intensity = 1.1;
+        requestBinderRenderOnce();
+        return binderEnvironmentTarget;
+      })
+      .catch((error) => {
+        binderEnvironmentPromise = null;
+        console.warn("Binder environment unavailable", error);
+      });
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(build, { timeout: 1200 });
+  } else {
+    window.setTimeout(build, 200);
+  }
 }
 
 function createBinderTable() {
@@ -17694,8 +17759,8 @@ function createBinderCard(
     roughness: 0.62,
     roughnessMap: createPaperRoughnessTexture(),
     metalness: 0.01,
-    clearcoat: 0.2,
-    clearcoatRoughness: 0.52,
+    clearcoat: 0.32,
+    clearcoatRoughness: 0.3,
     transparent: true,
     opacity: hasCard && !textureLoaded ? BINDER_CARD_PLACEHOLDER_OPACITY : 1,
     depthTest: false,
@@ -20997,9 +21062,9 @@ function updateCardEffectPointer() {
     : cardEffectPointerTargetActive > cardEffectPointerActive
       ? 0.24
       : 0.18;
-  cardEffectPointerX += (cardEffectPointerTargetX - cardEffectPointerX) * positionAlpha;
-  cardEffectPointerY += (cardEffectPointerTargetY - cardEffectPointerY) * positionAlpha;
-  cardEffectPointerActive += (cardEffectPointerTargetActive - cardEffectPointerActive) * activeAlpha;
+  cardEffectPointerX += (cardEffectPointerTargetX - cardEffectPointerX) * cardEase(positionAlpha);
+  cardEffectPointerY += (cardEffectPointerTargetY - cardEffectPointerY) * cardEase(positionAlpha);
+  cardEffectPointerActive += (cardEffectPointerTargetActive - cardEffectPointerActive) * cardEase(activeAlpha);
   if (cardEffectPointerActive < 0.002 && cardEffectPointerTargetActive === 0) cardEffectPointerActive = 0;
 }
 
@@ -21218,18 +21283,19 @@ function updateIndividualCardHoverTilt() {
     individualCardHoverTiltTargetY = 0;
   }
 
+  // Velocities are per 60 Hz frame; scale the spring step by the real frame length.
+  const tiltSpring = INDIVIDUAL_CARD_HOVER_TILT_SPRING * cardFrameScale;
+  const tiltDamping = Math.pow(INDIVIDUAL_CARD_HOVER_TILT_DAMPING, cardFrameScale);
   individualCardHoverTiltVelocityX = (
     individualCardHoverTiltVelocityX
-    + (individualCardHoverTiltTargetX - individualCardHoverTiltX)
-      * INDIVIDUAL_CARD_HOVER_TILT_SPRING
-  ) * INDIVIDUAL_CARD_HOVER_TILT_DAMPING;
+    + (individualCardHoverTiltTargetX - individualCardHoverTiltX) * tiltSpring
+  ) * tiltDamping;
   individualCardHoverTiltVelocityY = (
     individualCardHoverTiltVelocityY
-    + (individualCardHoverTiltTargetY - individualCardHoverTiltY)
-      * INDIVIDUAL_CARD_HOVER_TILT_SPRING
-  ) * INDIVIDUAL_CARD_HOVER_TILT_DAMPING;
-  individualCardHoverTiltX += individualCardHoverTiltVelocityX;
-  individualCardHoverTiltY += individualCardHoverTiltVelocityY;
+    + (individualCardHoverTiltTargetY - individualCardHoverTiltY) * tiltSpring
+  ) * tiltDamping;
+  individualCardHoverTiltX += individualCardHoverTiltVelocityX * cardFrameScale;
+  individualCardHoverTiltY += individualCardHoverTiltVelocityY * cardFrameScale;
 
   if (
     individualCardHoverTiltTargetX === 0
@@ -22285,21 +22351,35 @@ function stopCardRenderLoop() {
   cardAnimationFrame = 0;
 }
 
+// The card view's easing constants were tuned per frame at 60 Hz. cardFrameScale
+// is the number of 60 Hz frames this frame represents, and cardEase converts a
+// per-frame factor so motion takes the same time on 30, 60 and 120 Hz displays.
+function cardEase(baseAlpha) {
+  return cardFrameScale === 1 ? baseAlpha : 1 - Math.pow(1 - baseAlpha, cardFrameScale);
+}
+
 function animateCard(now = performance.now()) {
   cardAnimationFrame = 0;
-  if (galleryOpen || document.hidden || cardContextLost || !cardRenderer) return;
+  if (galleryOpen || document.hidden || cardContextLost || !cardRenderer) {
+    cardLastFrameTime = 0;
+    return;
+  }
+  cardFrameScale = cardLastFrameTime
+    ? clamp((now - cardLastFrameTime) / (1000 / 60), 0.25, 3)
+    : 1;
+  cardLastFrameTime = now;
   resizeCardRenderer();
   updateSmoothZoom();
-  currentRotationX += (targetRotationX - currentRotationX) * 0.14;
-  currentRotationY += (targetRotationY - currentRotationY) * 0.14;
+  currentRotationX += (targetRotationX - currentRotationX) * cardEase(0.14);
+  currentRotationY += (targetRotationY - currentRotationY) * cardEase(0.14);
   updateIndividualCardHoverTilt();
   cardGroup.rotation.x = currentRotationX + individualCardHoverTiltX;
   cardGroup.rotation.y = currentRotationY + individualCardHoverTiltY + cardShuffleSpinY;
   cardGroup.scale.setScalar(getResponsiveIndividualCardScale());
   targetCardOffsetX = getTraitCardOffsetX();
-  currentCardOffsetX += (targetCardOffsetX - currentCardOffsetX) * 0.16;
+  currentCardOffsetX += (targetCardOffsetX - currentCardOffsetX) * cardEase(0.16);
   if (Math.abs(currentCardOffsetX) < 0.001 && targetCardOffsetX === 0) currentCardOffsetX = 0;
-  currentCameraZ += (targetCameraZ - currentCameraZ) * 0.12;
+  currentCameraZ += (targetCameraZ - currentCameraZ) * cardEase(0.12);
   cardCamera.position.z = currentCameraZ;
   updateCardPan();
   updateCardSwapTween(now);
@@ -22318,11 +22398,65 @@ function animateCard(now = performance.now()) {
   updateCardGlossUniforms(cardGlareMesh, cardEffectTime);
   updateCardGlossUniforms(cardBackGlareMesh, cardEffectTime);
   updateCardSwapIncomingEffectUniforms(cardEffectTime);
+  let animatedTextureUpdated = false;
   if (!galleryOpen) {
-    updateAnimatedTextureRecords(getIndividualAnimatedTextureRecords());
+    const animatedRecords = getIndividualAnimatedTextureRecords();
+    animatedTextureUpdated = Boolean(updateAnimatedTextureRecords(animatedRecords))
+      || Boolean(animatedRecords?.size);
   }
-  cardRenderer.render(cardScene, cardCamera);
+  if (shouldRenderCardFrame(animatedTextureUpdated)) {
+    cardRenderer.render(cardScene, cardCamera);
+  }
   cardAnimationFrame = requestAnimationFrame(animateCard);
+}
+
+// A resting card looks identical frame to frame, so there is no reason to redraw
+// it 60 times a second. Compare the values that drive the picture with the last
+// drawn frame and skip the GPU work when nothing moved. A slow heartbeat still
+// redraws a few times a second to pick up changes made outside this loop
+// (textures arriving, theme or model swaps).
+function shouldRenderCardFrame(animatedTextureUpdated) {
+  const effectActive = (
+    cardGlossActivity > 0
+    || cardEffectPointerActive > 0.002
+    || [cardGradientMesh, cardBackGradientMesh, cardGlareMesh, cardBackGlareMesh]
+      .some((mesh) => (mesh?.material?.uniforms?.uActivity?.value || 0) > 0.001)
+  );
+  const signature = (
+    cardGroup.rotation.x * 7.13
+    + cardGroup.rotation.y * 3.71
+    + cardGroup.position.x * 5.31
+    + cardGroup.position.y * 2.17
+    + cardGroup.scale.x * 11.9
+    + cardCamera.position.z * 1.37
+    + cardSwapOpacity * 0.91
+    + cardSwapIncomingOpacity * 0.53
+    + cardSwapOffsetX * 4.3
+    + cardEffectViewOpacity * 0.77
+    + cardRenderer.domElement.width * 0.001
+    + cardRenderer.domElement.height * 0.002
+  );
+  const moving = Math.abs(signature - cardLastRenderSignature) > 1e-7;
+  const busy = (
+    moving
+    || effectActive
+    || animatedTextureUpdated
+    || Boolean(dragState)
+    || cardShuffleSpinAnimating
+    || cardSwapIncomingGroup?.visible
+    || cardEffectViewOpacity !== cardEffectViewTargetOpacity
+  );
+  if (busy) {
+    cardLastRenderSignature = signature;
+    cardIdleFramesSkipped = 0;
+    return true;
+  }
+  cardIdleFramesSkipped += cardFrameScale;
+  if (cardIdleFramesSkipped >= CARD_IDLE_HEARTBEAT_FRAMES) {
+    cardIdleFramesSkipped = 0;
+    return true;
+  }
+  return false;
 }
 
 function getTraitCardOffsetX() {
@@ -22343,8 +22477,8 @@ function getTraitCardOffsetX() {
 
 function updateCardPan() {
   if (isCardPanMode()) {
-    targetRotationX += (0 - targetRotationX) * 0.16;
-    targetRotationY += (0 - targetRotationY) * 0.16;
+    targetRotationX += (0 - targetRotationX) * cardEase(0.16);
+    targetRotationY += (0 - targetRotationY) * cardEase(0.16);
     const limitedPan = clampCardPan(targetPanX, targetPanY);
     targetPanX = limitedPan.x;
     targetPanY = limitedPan.y;
@@ -22352,8 +22486,8 @@ function updateCardPan() {
     resetCardPan(false);
   }
 
-  currentPanX += (targetPanX - currentPanX) * 0.18;
-  currentPanY += (targetPanY - currentPanY) * 0.18;
+  currentPanX += (targetPanX - currentPanX) * cardEase(0.18);
+  currentPanY += (targetPanY - currentPanY) * cardEase(0.18);
   if (Math.abs(currentPanX) < 0.001 && targetPanX === 0) currentPanX = 0;
   if (Math.abs(currentPanY) < 0.001 && targetPanY === 0) currentPanY = 0;
 }
@@ -22508,7 +22642,7 @@ function updateCardGlossActivity() {
   );
   const rotationActivity = clamp((rotationAmount - 0.018) / 0.34, 0, 1);
   const targetActivity = dragState || cardShuffleSpinAnimating ? 1 : rotationActivity;
-  cardGlossActivity += (targetActivity - cardGlossActivity) * (targetActivity > cardGlossActivity ? 0.22 : 0.12);
+  cardGlossActivity += (targetActivity - cardGlossActivity) * cardEase(targetActivity > cardGlossActivity ? 0.22 : 0.12);
   if (cardGlossActivity < 0.002 && targetActivity === 0) cardGlossActivity = 0;
 }
 
@@ -24425,13 +24559,13 @@ function updateSmoothZoom() {
   }
 
   const nextCameraZ = clamp(
-    currentCameraZ * Math.exp(smoothZoomVelocity),
+    currentCameraZ * Math.exp(smoothZoomVelocity * cardFrameScale),
     CARD_CAMERA_MIN_Z,
     CARD_CAMERA_MAX_Z,
   );
   currentCameraZ = nextCameraZ;
   targetCameraZ = nextCameraZ;
-  smoothZoomVelocity *= 0.82;
+  smoothZoomVelocity *= Math.pow(0.82, cardFrameScale);
 }
 
 function isIndividualAtMaxZoomOut() {
@@ -24527,8 +24661,8 @@ function getCachedNftTexture(card, { fetchPriority = "auto" } = {}) {
     getAnimatedSpriteInfo(card)
       ? loadAnimatedTexture(card, { fetchPriority })
       : fetchPriority === "high"
-        ? loadHighPriorityTexture(cardAssetUrl(card))
-        : loadTexture(cardAssetUrl(card))
+        ? loadHighPriorityTexture(cardAssetUrl(card), { mipmaps: true })
+        : loadTexture(cardAssetUrl(card), { mipmaps: true })
   ).then((texture) => {
     entry.texture = texture;
     entry.bytes = getDecodedTextureBytes(texture, entry.bytes);
@@ -24756,7 +24890,7 @@ function getBackTextureForAssetPath(assetPath) {
     return backTexturePromises.get(assetPath);
   }
 
-  const promise = loadTexture(new URL(assetPath, import.meta.url).href)
+  const promise = loadTexture(new URL(assetPath, import.meta.url).href, { mipmaps: true })
     .then((texture) => {
       backTextures.set(assetPath, texture);
       warmBackTextureForImmediateDisplay(texture);
@@ -24857,7 +24991,7 @@ function cardBackAssetPath(card = null) {
   if (backImages.length) {
     return backImages[getStableCardBackIndex(card, backImages.length)];
   }
-  return collection.backImage || "./cardnft back.png";
+  return collection.backImage || "./cardnft-back.webp";
 }
 
 function getStableCardBackIndex(card, length) {
@@ -24885,13 +25019,20 @@ function stableHash(value) {
   return hash >>> 0;
 }
 
-function configureDisplayTexture(texture, { colorSpace = THREE.SRGBColorSpace } = {}) {
+function configureDisplayTexture(
+  texture,
+  { colorSpace = THREE.SRGBColorSpace, mipmaps = false } = {},
+) {
   texture.colorSpace = colorSpace;
-  texture.minFilter = THREE.LinearFilter;
+  // Card art is viewed minified and at glancing angles in the binder; trilinear
+  // mipmaps plus a little anisotropy stop it shimmering. Sprite sheets opt out
+  // (see configureAnimatedTexture) because lower mips bleed between frames.
+  texture.minFilter = mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.generateMipmaps = false;
+  texture.generateMipmaps = mipmaps;
+  texture.anisotropy = mipmaps ? DISPLAY_TEXTURE_ANISOTROPY : 1;
   texture.needsUpdate = true;
   return texture;
 }
@@ -24926,7 +25067,7 @@ async function loadBinderDisplayTexture(card) {
   context.imageSmoothingQuality = "high";
   context.drawImage(image, 0, 0, surface.width, surface.height);
 
-  const texture = configureDisplayTexture(new THREE.CanvasTexture(surface));
+  const texture = configureDisplayTexture(new THREE.CanvasTexture(surface), { mipmaps: !sprite });
   texture.userData.cardFrameWidth = sourceFrameWidth;
   texture.userData.cardFrameHeight = sourceFrameHeight;
   if (sprite) configureAnimatedTexture(texture, sprite);

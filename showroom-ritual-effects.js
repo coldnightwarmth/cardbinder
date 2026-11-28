@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {PORTAL_ROOM_SIZE} from './showroom-portal-layout.mjs';
+import {PORTAL_ROOM_SIZE} from './showroom-portal-layout.mjs?v=2';
 
 // Page-local only: reconnects keep the current effect; a refresh creates a new
 // multiplayer identity and starts with the ordinary showroom rendering again.

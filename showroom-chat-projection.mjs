@@ -1,4 +1,4 @@
-import {PORTAL_RADIUS,PORTAL_SPRING_HEIGHT} from './showroom-portal-layout.mjs';
+import {PORTAL_RADIUS,PORTAL_SPRING_HEIGHT} from './showroom-portal-layout.mjs?v=2';
 
 // Translate between the two spaces before projecting a DOM overlay. The bubble
 // is never clipped by the low-resolution WebGL/stencil passes, but its speaker

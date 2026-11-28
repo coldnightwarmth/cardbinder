@@ -170,8 +170,8 @@ const [
   stat(path.join(ROOT, "assets", "models", "table-display", "angelgotchi.glb")),
   stat(path.join(ROOT, "assets", "ui", "table-wood-light-seamless.png")),
   stat(path.join(ROOT, "assets", "ui", "table-swag-coin.png")),
-  stat(path.join(ROOT, "assets", "ui", "trade-sticker.png")),
-  stat(path.join(ROOT, "assets", "ui", "listed-sticker.png")),
+  stat(path.join(ROOT, "assets", "ui", "trade-sticker.webp")),
+  stat(path.join(ROOT, "assets", "ui", "listed-sticker.webp")),
   stat(path.join(ROOT, "assets", "clear", "backs", "clear-card-back.webp")),
   stat(path.join(ROOT, "vendor", "draco", "r165", "draco_decoder.wasm")),
   stat(path.join(ROOT, "vendor", "RoomEnvironment.js")),
@@ -257,7 +257,7 @@ assert(
     && styles.includes(".wallet-connect-button")
     && styles.includes(".wallet-provider-list")
     && styles.includes(".binder-order-card.is-marked-for-trade")
-    && styles.includes('background: url("./assets/ui/trade-sticker.png?v=binder-stickers-1") center / contain no-repeat')
+    && styles.includes('background: url("./assets/ui/trade-sticker.webp?v=binder-stickers-2") center / contain no-repeat')
     && styles.includes(".binder-order-assistive")
     && app.includes("BINDER_ORDER_AUTO_SCROLL_OVERSHOOT_PX = 170")
     && app.includes("BINDER_ORDER_AUTO_SCROLL_EDGE_PX_PER_SECOND = 820")
@@ -569,8 +569,8 @@ assert(
     && app.includes("function getBinderStickerScreenBounds(sticker, canvasRect)")
     && app.includes("card?.listedMint || card?.mint")
     && app.includes("if (handleBinderListedStickerTap(event)) return")
-    && app.includes("./assets/ui/trade-sticker.png?v=binder-stickers-1")
-    && app.includes("./assets/ui/listed-sticker.png?v=binder-stickers-1")
+    && app.includes("./assets/ui/trade-sticker.webp?v=binder-stickers-2")
+    && app.includes("./assets/ui/listed-sticker.webp?v=binder-stickers-2")
     && styles.includes(".binder-card-transition-sticker")
     && styles.includes("z-index: 91")
     && styles.includes("image-rendering: auto"),
