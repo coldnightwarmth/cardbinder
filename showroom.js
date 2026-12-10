@@ -907,8 +907,25 @@ export async function initShowroom(bridge) {
     if (['KeyW','KeyA','KeyS','KeyD'].includes(e.code)) {keys.add(e.code);if(!e.repeat) move(1/60);e.preventDefault();}
   });
   document.addEventListener('keyup',e=>keys.delete(e.code)); window.addEventListener('blur',()=>{keys.clear();releaseTouchInputs();});
-  function pickupPosition(item) {
+  // Where a held binder sits on screen depends only on the window, so the
+  // last measured spot is good for the next pickup before its viewer exists.
+  const HELD_FRAME_KEY='showroom-held-frame-1';
+  const heldFrameSize=()=>`${innerWidth}x${innerHeight}`;
+  function rememberedHeldFrame() {
+    try {
+      const saved=JSON.parse(localStorage.getItem(HELD_FRAME_KEY)||'null');
+      if(saved?.size===heldFrameSize()&&[saved.center,saved.top,saved.bottom].every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)))return saved;
+    } catch(error) {}
+    // Never measured at this size: a centred guess, corrected once loaded.
+    const narrow=innerWidth<innerHeight*.72,half=narrow?.5:.8;
+    return {center:{x:0,y:.12},top:{x:0,y:.12+half},bottom:{x:0,y:.12-half}};
+  }
+  function measureHeldFrame() {
     const frame=bridge.pickupFrame();
+    try {localStorage.setItem(HELD_FRAME_KEY,JSON.stringify({size:heldFrameSize(),center:frame.center,top:frame.top,bottom:frame.bottom}));} catch(error) {}
+    return frame;
+  }
+  function pickupPosition(item,frame=bridge.pickupFrame()) {
     const tangent=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
     const ndcHeight=Math.abs(frame.top.y-frame.bottom.y);
     const distance=.94 / (Math.max(.01,ndcHeight)*tangent);
@@ -920,9 +937,9 @@ export async function initShowroom(bridge) {
     const offset=item.group.worldToLocal(face.getWorldPosition(new THREE.Vector3()));
     return center.sub(offset.applyQuaternion(camera.quaternion));
   }
-  function tween(item,returning=false) {
+  function tween(item,returning=false,target=null,duration=550) {
     const from=item.group.position.clone(), q=item.group.quaternion.clone();
-    const to=returning?item.home:pickupPosition(item);
+    const to=returning?item.home:(target||pickupPosition(item));
     const rot=returning?item.rotation:camera.quaternion.clone();
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     const finishPickup=pickupLayer.begin(item.group);
@@ -930,7 +947,7 @@ export async function initShowroom(bridge) {
       const start=performance.now();
       function step(now) {
         try {
-          const t=reduced?1:Math.min(1,(now-start)/550), ease=t*t*(3-2*t);
+          const t=reduced?1:Math.min(1,(now-start)/duration), ease=t*t*(3-2*t);
           item.group.position.lerpVectors(from,to,ease); item.group.quaternion.slerpQuaternions(q,rot,ease);
           const coverShade=item.model?.userData.showroomCoverShade;
           if(coverShade) {
@@ -957,8 +974,20 @@ export async function initShowroom(bridge) {
     active=item;busy=true; openBinderButton.hidden=true; leave.hidden=true; keys.clear(); releaseTouchInputs(); document.exitPointerLock?.(); outline.visible=false;
     status.textContent='Opening binder…';
     try {
-      await bridge.open(item.entry);
-      await tween(item);
+      // Lift it straight away; the viewer loads behind the flight and the
+      // binder simply waits in the hand until it can be opened.
+      const guess=rememberedHeldFrame();
+      const flight=tween(item,false,pickupPosition(item,guess));
+      let loaded=false;
+      const loading=bridge.open(item.entry,flight.catch(()=>{})).then(()=>{loaded=true;});
+      loading.catch(()=>{});
+      await flight;
+      if(!loaded)showHeldLoader(guess);
+      await loading;
+      // The measured spot can differ from the remembered one (a first visit,
+      // a resized window): settle onto it before swapping in the viewer.
+      const exact=pickupPosition(item,measureHeldFrame());
+      if(exact.distanceTo(item.group.position)>.004)await tween(item,false,exact,180);
       item.group.visible=false;
       // Remove the moving proxy from the backdrop before revealing the real
       // binder, rather than leaving its previous frame behind for one paint.
@@ -968,10 +997,23 @@ export async function initShowroom(bridge) {
       status.textContent='Browse the binder · Back to table to keep exploring';
     } catch (error) {
       console.warn("Showroom binder could not load", error);
+      hideHeldLoader();
       await tween(item,true); bridge.close(); active=null;
       status.textContent='This binder could not load. Click it to retry.';
-    } finally {busy=false;}
+    } finally {hideHeldLoader();busy=false;}
   }
+  // Stands in for the viewer's page buttons while a held binder loads.
+  const heldLoader=document.createElement('div');
+  heldLoader.id='showroomHeldLoader';heldLoader.hidden=true;heldLoader.setAttribute('role','status');heldLoader.setAttribute('aria-label','Loading binder');
+  heldLoader.innerHTML='<i></i><i></i><i></i><i></i>';
+  document.body.append(heldLoader);
+  function showHeldLoader(frame) {
+    const below=(1-frame.bottom.y)/2*innerHeight;
+    heldLoader.style.left=`${(frame.center.x+1)/2*innerWidth}px`;
+    heldLoader.style.top=`${Math.min(innerHeight-44,below+34)}px`;
+    heldLoader.hidden=false;document.body.classList.add('showroom-holding');
+  }
+  function hideHeldLoader() {heldLoader.hidden=true;document.body.classList.remove('showroom-holding');}
   async function openFavorites() {
     if(active || busy || columns.selecting)return;
     busy=true;

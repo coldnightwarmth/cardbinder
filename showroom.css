@@ -239,3 +239,18 @@ body.showroom { background:#151718; }
 .showroom-typing i:nth-child(3) {animation-delay:.3s;}
 @keyframes showroom-typing-dot {0%,60%,100% {opacity:.35;transform:translateY(0);}30% {opacity:1;transform:translateY(-3px);}}
 @media(prefers-reduced-motion:reduce){.showroom-typing i {animation:none;opacity:.7;}}
+
+/* A held binder that is still loading: four tiles where its page buttons
+   will be, lit one after another. */
+#showroomHeldLoader { position:fixed; z-index:6; display:flex; gap:20px; transform:translate(-50%,-50%); pointer-events:none; }
+#showroomHeldLoader[hidden] { display:none; }
+#showroomHeldLoader i { width:40px; height:40px; border-radius:9px; background:#2b2e34; box-shadow:inset 0 0 0 1px #ffffff2b, 0 2px 8px #0006; opacity:.35; animation:showroom-held-loader 1.2s ease-in-out infinite; }
+#showroomHeldLoader i:nth-child(2) { animation-delay:.15s; }
+#showroomHeldLoader i:nth-child(3) { animation-delay:.3s; }
+#showroomHeldLoader i:nth-child(4) { animation-delay:.45s; }
+.showroom.is-light #showroomHeldLoader i { background:#e9e6df; box-shadow:inset 0 0 0 1px #0000001a; }
+@keyframes showroom-held-loader { 0%,60%,100% { opacity:.3; transform:translateY(0) scale(.92); } 30% { opacity:1; transform:translateY(-5px) scale(1); } }
+.showroom-holding #showroomCrosshair, .showroom-holding #showroomHint, .showroom-holding #showroomTouchJoystick { display:none !important; }
+@media (prefers-reduced-motion: reduce) { #showroomHeldLoader i { animation-name:showroom-held-loader-fade; } }
+@keyframes showroom-held-loader-fade { 0%,60%,100% { opacity:.3; } 30% { opacity:1; } }
+@media (max-width:640px) { #showroomHeldLoader { gap:14px; } #showroomHeldLoader i { width:34px; height:34px; } }

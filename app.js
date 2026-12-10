@@ -1862,7 +1862,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-41"),
+    import("./showroom.js?v=showroom-controls-42"),
     import("./showroom-hand.js?v=10"),
     createShowroomBridge(),
   ]);
@@ -2084,8 +2084,8 @@ async function createShowroomBridge() {
       return CARDS.some((card,index)=>favorites.has(favoriteKey(index)));
     },
     prewarm: () => prewarmShowroomBinder(),
-    async open(entry) {
-      await this.openEntry(entry);
+    async open(entry, settled) {
+      await this.openEntry(entry, settled);
       // Link the binder's programs before it lifts off the table.
       await ensureBinderEnvironment();
       await compileBinderScenePrograms();
@@ -2097,7 +2097,9 @@ async function createShowroomBridge() {
         renderBinderSceneOnce({ includePreload: false, immediateCamera: true });
       }
     },
-    openEntry: async entry => {
+    // `settled` holds the heavier scene work back until the showroom's own
+    // pickup animation has finished, so loading never lands mid-flight.
+    openEntry: async (entry, settled) => {
       showroomBinderEntry = entry;
       if(entry.favorites) {
         WALLET_ROUTE_ADDRESS = "";walletRouteProfile = null;
@@ -2111,6 +2113,7 @@ async function createShowroomBridge() {
       }
       if(entry.collectionId) {
         await Promise.all([ensureCollectionCards(entry.collectionId), preloadCollectionBackTextures(entry.collectionId)]);
+        await settled;
         refreshWalletBinderCoverRendering();
         WALLET_ROUTE_ADDRESS = "";
         walletRouteProfile = null;
@@ -2121,6 +2124,7 @@ async function createShowroomBridge() {
       }
       const address=entry.walletAddress;
       const [{ profile, holdings, result }, artwork] = await Promise.all([getPrepared(address), getArtwork(address)]);
+      await settled;
       WALLET_ROUTE_ADDRESS = address;
       primeWalletBinderRoute(address);
       walletRouteProfile = profile;
