@@ -274,6 +274,9 @@ async function createArtworkBridgeHarness({ artworkEnabled = true, compositionGa
     primeWalletBinderRoute() {}, refreshWalletBinderCoverRendering() {},
     normalizeWalletSwagPackAssets: assets => assets,
     applyWalletCardFilter() {}, setGalleryOpen() {}, setBinderTableView() {}, scheduleWalletHoldingsRefresh() {},
+    // The opened viewer finishes its lighting and shaders before lift-off.
+    ensureBinderEnvironment: async () => {}, compileBinderScenePrograms: async () => {},
+    galleryOpen: false, isBinderMode: false, els: { binderPanel: { hidden: true } },
   });
   // Use the real cache; only replace the module import in this isolated VM.
   vm.runInContext(section("async function createShowroomBridge(", "async function createShowroomInsideTexture(")

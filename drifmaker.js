@@ -12,7 +12,7 @@ import {createShowroomAvatar} from './showroom-avatar.js?v=42';
 import {BODY_COLORS,BODY_STYLES,BODY_STYLE_COLORS,LEG_OVERRIDE_TOPS,isOriginalHead,EAR_COMPATIBLE_HEADS,PORTRAIT_BACKGROUNDS,CATEGORIES,DEFAULT_APPEARANCE,normalizeAppearance,loadAppearance,characterId,characterCategories,characterDefaults,DRILADY_DEFAULT_APPEARANCE,usesBaseHead,headAllowsEars,topOverridesLegs} from './drifmaker-config.mjs?v=23';
 import {PORTRAIT_COMPOSITION,createPortraitAvatar,configurePortraitCamera,capturePortrait,portraitPoseComposition} from './drifmaker-portrait.mjs?v=10';
 import {createDrifmakerEnvironment} from './drifmaker-lighting.mjs?v=1';
-import {jumpHeight} from './showroom-locomotion.mjs?v=2';
+import {jumpHeight} from './showroom-locomotion.mjs?v=3';
 
 const $=selector=>document.querySelector(selector);
 const canvas=$('#characterView'),stage=$('#stage'),controls=$('#editorControls');

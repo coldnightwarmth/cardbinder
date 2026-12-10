@@ -1,12 +1,12 @@
 import {createPoseState} from './drifmaker-poses.mjs?v=5';
-import {createVerticalMovement} from './showroom-locomotion.mjs?v=2';
+import {createVerticalMovement,HOP_GRACE} from './showroom-locomotion.mjs?v=3';
 import {createShowroomPointerLock} from './showroom-pointer-lock.mjs';
 import {createChatInput} from './showroom-chat.js?v=5';
 import {createShowroomRitualEffects,ritualPixelRatio} from './showroom-ritual-effects.js?v=3';
-import { createExhibitBudget } from './showroom-exhibit-lod.js?v=2';
+import { createExhibitBudget } from './showroom-exhibit-lod.js?v=3';
 import { createSceneIndex } from './showroom-scene-index.mjs';
 import { createShowroomPickupLayer } from './showroom-pickup-layer.mjs';
-import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=48';
+import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=49';
 import { createShowroomSky } from './showroom-sky.js?v=5';
 import * as THREE from 'three';
 import { createShowroomColumns } from './showroom-columns.js?v=12';
@@ -14,7 +14,7 @@ import { createShowroomPortal } from './showroom-portal.js?v=8';
 import { createShowroomSpeech } from './showroom-speech.js?v=7';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { createResolutionBudget, createShowroomQuality } from './showroom-performance.mjs?v=2';
-import { createContactShadows } from './showroom-contact-shadows.mjs?v=1';
+import { createContactShadows } from './showroom-contact-shadows.mjs?v=2';
 import { createShowroomRipples } from './showroom-ripples.js?v=players-1';
 import { createShowroomNameplate } from './showroom-nameplate.js?v=compact-3';
 import { createShowroomStars } from './showroom-stars.js?v=subfloor-2';
@@ -22,7 +22,7 @@ import { createShowroomStars } from './showroom-stars.js?v=subfloor-2';
 import { Reflector } from './vendor/Reflector.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js?v=three-r165-room-env-1';
 
-import { seatFor, canWalkAt, facingStart } from './showroom-layout.mjs?v=collection-rows-1';
+import { seatFor, canWalkAt, groundAt, tableDepth, facingStart } from './showroom-layout.mjs?v=collection-rows-2';
 
 export async function initShowroom(bridge) {
   // Capture before normalizing /show's URL; diagnostics never affect ordinary visits.
@@ -360,7 +360,9 @@ export async function initShowroom(bridge) {
   const IDLE_FRAME_MS=46;
   // Additive star sprites are pure overdraw; thin them out on tiers that are struggling.
   const STAR_COUNT_BY_TIER=[14000,24000,36000];
-  const contactShadows=createContactShadows({scene,onChange:()=>{sceneDirty=true;}});
+  const contactShadows=createContactShadows({scene,light:sun.position,onChange:()=>{sceneDirty=true;}});
+  // The binder whose shadow is following it through a pickup or a return.
+  let shadowFollow=null;
   let showroomBuffersSuspended=false;
   function suspendShowroomBuffers() {
     if(showroomBuffersSuspended)return;
@@ -405,11 +407,14 @@ export async function initShowroom(bridge) {
 
   const tables=[], binders=[], addresses=new Set(), keys=new Set();
   const verticalMovement=createVerticalMovement(),poseState=createPoseState();
+  // Where the feet are: the surface under them, a drop in progress, the eased
+  // view after a step or landing, and the shove left over from clean hops.
+  const body={ground:0,feet:0,fall:0,stepLag:0,leapt:false,kx:0,kz:0};
   const cancelPose=()=>{poseState.cancel();camera.userData.pose=poseState.value;};
   let endZ=-8, active=null, hovered=null, busy=false, directoryLoading=false;
   let columns=null, hoveredColumn=null, sharedRowsBuilt=0;
   const portal=createShowroomPortal({renderer,scene,camera,
-    canWalkOutside:(x,z)=>canWalkAt(x,z,endZ,tables),
+    canWalkOutside:(x,z)=>canWalkAt(x,z,endZ,tables,body.feet)||(tableDepth(x,z,tables)<tableDepth(camera.position.x,camera.position.z,tables)&&canWalkAt(x,z,endZ,[],0)),
     canWalkRoom:(x,z)=>columns?.canWalk(x,z) ?? true,
     onCross:()=>{outline.visible=false;hovered=null;},
   });
@@ -949,7 +954,7 @@ export async function initShowroom(bridge) {
   }
   async function open(item) {
     if(active || busy) return;
-    active=item;busy=true;contactShadows.show(item.shadowIndex,false); openBinderButton.hidden=true; leave.hidden=true; keys.clear(); releaseTouchInputs(); document.exitPointerLock?.(); outline.visible=false;
+    active=item;busy=true; openBinderButton.hidden=true; leave.hidden=true; keys.clear(); releaseTouchInputs(); document.exitPointerLock?.(); outline.visible=false;
     status.textContent='Opening binder…';
     try {
       await bridge.open(item.entry);
@@ -963,7 +968,7 @@ export async function initShowroom(bridge) {
       status.textContent='Browse the binder · Back to table to keep exploring';
     } catch (error) {
       console.warn("Showroom binder could not load", error);
-      await tween(item,true); bridge.close(); active=null;contactShadows.show(item.shadowIndex,true);
+      await tween(item,true); bridge.close(); active=null;
       status.textContent='This binder could not load. Click it to retry.';
     } finally {busy=false;}
   }
@@ -1010,7 +1015,6 @@ export async function initShowroom(bridge) {
     const item=active;
     restoreShowroomBuffers();
     item.group.position.copy(item.home); item.group.quaternion.copy(item.rotation); item.group.updateMatrix();
-    contactShadows.show(item.shadowIndex,true);
     const shade=item.model?.userData.showroomCoverShade;
     for(const entry of shade?.materials || []) {
       entry.material.color.copy(entry.originalColor).multiplyScalar(shade.restScale);
@@ -1091,6 +1095,7 @@ export async function initShowroom(bridge) {
   };
   function move(dt) {
       const moveEase=move.ease||(move.ease={forward:0,right:0});
+      move.vx=move.vz=0;
       if(columns.selecting){moveEase.forward=moveEase.right=0;return;}
       const forwardInput=THREE.MathUtils.clamp(
         Number(keys.has('KeyW'))-Number(keys.has('KeyS'))-touchMove.y,
@@ -1112,9 +1117,10 @@ export async function initShowroom(bridge) {
       if(norm<.015){if(!pressing)moveEase.forward=moveEase.right=0;return;}
       if(pressing&&poseState.value.emote)cancelPose();
       const amount=Math.min(1,norm);
-      const speed=dt*2.7*((keys.has('ControlLeft')||keys.has('ControlRight')) ? .45 : 1)*(keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.25 : 1)*amount/norm, yaw=camera.rotation.y;
+      const speed=dt*2.7*((keys.has('ControlLeft')||keys.has('ControlRight')) ? .45 : 1)*(keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.25 : 1)*(move.boost||1)*amount/norm, yaw=camera.rotation.y;
       const dx=(right*Math.cos(yaw)-forward*Math.sin(yaw))*speed;
       const dz=(-forward*Math.cos(yaw)-right*Math.sin(yaw))*speed;
+      if(dt>0){move.vx=dx/dt;move.vz=dz/dt;}
       portal.move(dx,dz);
   }
   const pickTargets=[], pickHits=[];
@@ -1136,6 +1142,55 @@ export async function initShowroom(bridge) {
     return pickedBinder;
   }
   window.addEventListener('scene-transition-start',()=>{keys.clear();releaseTouchInputs();document.exitPointerLock?.();});
+  // The hop chain's forward shove, then everything vertical: standing on a
+  // table, landing on one from a hop, and dropping off its edge.
+  function stepBody(dt,fromX,fromZ,wasInside) {
+    const vertical=verticalMovement,vx=move.vx||0,vz=move.vz||0;
+    if(vertical.takeHop()) {
+      const v=Math.hypot(vx,vz);
+      if(v>.5){const k=.9*vertical.boost;body.kx+=vx/v*k;body.kz+=vz/v*k;}
+    }
+    // The shove barely fades in the air, and the ground only starts eating it
+    // a moment after touchdown, so a hop timed in the window keeps all of it.
+    const landed=vertical.landedFor,drag=landed<0||landed<HOP_GRACE?.6:5;
+    body.kx*=Math.exp(-dt*drag);body.kz*=Math.exp(-dt*drag);
+    if(Math.hypot(body.kx,body.kz)<.01)body.kx=body.kz=0;
+    else {
+      const kx=body.kx*dt,kz=body.kz*dt,steps=Math.min(40,Math.ceil(Math.hypot(kx,kz)/.15))||1;
+      for(let i=0;i<steps;i++)portal.move(kx/steps,kz/steps);
+    }
+    // Slamming into a table mid-run ends the chain and its shove; sliding
+    // along an edge at a shallow angle keeps most of the speed, so that is fine.
+    if(vertical.chain>0&&dt>0&&wasInside===portal.inside) {
+      const meant=Math.hypot(vx+body.kx,vz+body.kz),velocity=Math.hypot(camera.position.x-fromX,camera.position.z-fromZ)/dt;
+      if(meant>2.5&&velocity<meant*.55){vertical.crash();body.kx=body.kz=0;}
+    }
+    vertical.setAloft(body.leapt);
+    vertical.update(dt,keys.has('ControlLeft')||keys.has('ControlRight'));
+    const feet=body.ground+vertical.lift;
+    const support=portal.inside?0:groundAt(camera.position.x,camera.position.z,tables,Math.max(feet,body.feet));
+    if(support>body.ground+1e-4) {
+      // Landing on something higher: the view carries on from where the feet
+      // were and eases onto it.
+      if(vertical.descending&&feet<=support+.02){body.stepLag+=feet-support;body.ground=support;body.fall=0;vertical.touchdown();body.leapt=false;}
+    } else if(support<body.ground-1e-4) {
+      // Jumped off an edge: the arc carries on from the height it left, and
+      // once it is back down to that height the fall goes on at the speed the
+      // arc was coming down.
+      if(vertical.lift>1e-4){body.fall=0;body.leapt=true;}
+      else {
+        if(body.leapt){body.fall=Math.min(body.fall,-4*(vertical.pose.jumpPower||1));body.leapt=false;}
+        body.fall-=13*dt;
+        body.ground=Math.max(support,body.ground+body.fall*dt);
+        if(body.ground<=support+1e-4){body.ground=support;body.fall=0;}
+      }
+    } else {body.fall=0;body.leapt=false;}
+    // A short drop just smooths down; a real one is a fall (no jumping mid-air).
+    vertical.setFalling(body.fall<-1.2||(body.fall<0&&vertical.lift<=1e-4&&body.ground-support>.2));
+    body.stepLag*=Math.exp(-dt*14);
+    camera.position.y=body.ground+vertical.eye+body.stepLag;
+    camera.userData.locomotion=vertical.pose;
+  }
   let previous=performance.now();
   function frame(now) {
     sky.update(now);
@@ -1153,14 +1208,16 @@ export async function initShowroom(bridge) {
         floor.material.uniforms.texel.value.set(1/floorReflectionSize,1/floorReflectionSize);
         reflectionReady=false;sceneDirty=true;
       }
-      if(now-lastExhibitUpdate>350){exhibitBudget.update(camera,qualitySettings.tier,prepareModel);lastExhibitUpdate=now;}
+      if(exhibitBudget.update(camera,qualitySettings.tier,prepareModel))sceneDirty=true;
       const ratio=resolution.sample(frameMs);
       if(ratio!==null) {renderer.setPixelRatio(showroomPixelRatio(ratio));sceneDirty=true;}
     }
+    const fromX=camera.position.x,fromZ=camera.position.z,wasInside=portal.inside;
+    body.feet=body.ground+verticalMovement.lift;move.boost=verticalMovement.boost;
     if(!active && (document.pointerLockElement===canvas || fallback || touchMode)) {
       move(dt);
-    } else if(move.ease)move.ease.forward=move.ease.right=0;
-    if(!active&&!busy){camera.position.y=verticalMovement.update(dt,keys.has('ControlLeft')||keys.has('ControlRight'));camera.userData.locomotion=verticalMovement.pose;}
+    } else {move.vx=move.vz=0;if(move.ease)move.ease.forward=move.ease.right=0;}
+    if(!active&&!busy)stepBody(dt,fromX,fromZ,wasInside);else body.kx=body.kz=0;
     portal.place(tables);
     speech.update(now,camera,document.pointerLockElement===canvas || touchMode || dragging ? center : mousePoint,!active && !busy && !portal.inside);
     camera.userData.pose=poseState.update(dt);
@@ -1207,17 +1264,30 @@ export async function initShowroom(bridge) {
       stars.update(now,portal.exteriorCamera,renderer);
       renderShowroom();sceneDirty=false;multiplayerDirty=false;
     }
+    // A binder's shadow follows it: it slides out and fades as the binder leaves
+    // the table and returns the same way when the binder lands, whichever path
+    // (opened, returned, failed to load, sent to the hand) moved it.
+    if(active?.shadowIndex>=0)shadowFollow=active;
+    if(shadowFollow){
+      const item=shadowFollow,away=item.removed||!item.group.visible?1:THREE.MathUtils.smoothstep(item.group.position.distanceTo(item.home),0,.42);
+      contactShadows.setLift(item.shadowIndex,away);
+      if(item.removed||(item!==active&&away<1e-3)){contactShadows.setLift(item.shadowIndex,item.removed?1:0);shadowFollow=null;}
+    }
     flushModelWork();
     requestAnimationFrame(frame);
   }
   function resize(){sceneDirty=true;renderer.setPixelRatio(showroomPixelRatio(resolution.ratio));renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
   window.addEventListener('resize',resize);resize();requestAnimationFrame(frame);
   setInterval(()=>{warmNearby();if(!document.hidden)updateNearbyModels();},1000);
+  // The first pickup used to create the binder's renderer and link its shaders
+  // mid-flight. Do that once up front, while the floor is still settling in.
+  const prewarmBinder=()=>{if(document.hidden||active||busy){setTimeout(prewarmBinder,1500);return;}void bridge.prewarm?.();};
+  setTimeout(prewarmBinder,2500);
   for(const entry of bridge.collections) await scheduleModelWork(()=>{addBinder(entry);sceneDirty=true;});
   const clearBinder=binders.find(item=>item.entry.collectionId==='clear');
   if(clearBinder) {
     try {
-      const {createShowroomDratini}=await import('./showroom-dratini.js?v=9');
+      const {createShowroomDratini}=await import('./showroom-dratini.js?v=10');
       const display=await createShowroomDratini(renderer,scene.environment);
       display.position.set(clearBinder.home.x+.35,.803+display.userData.tableHeightOffset,clearBinder.home.z+.57);
       display.rotation.y=-Math.PI/2;
@@ -1238,7 +1308,7 @@ export async function initShowroom(bridge) {
   const reflectionBinder=binders.find(item=>item.entry.collectionId==='reflection2');
   if(reflectionBinder) {
     try {
-      const {createShowroomGremlin}=await import('./showroom-gremlin.js?v=6');
+      const {createShowroomGremlin}=await import('./showroom-gremlin.js?v=7');
       const figure=await createShowroomGremlin();
       // Left from the aisle, with the feet on the tabletop and the face toward visitors.
       // Table top: .78 base + .046 extrusion + .006 bevel; allow .002 clearance.

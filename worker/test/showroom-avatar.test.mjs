@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../../vendor/three.module.min.js';
-import {jumpHeight} from '../../showroom-locomotion.mjs';
+import {jumpHeight,eyeAboveFeet} from '../../showroom-locomotion.mjs';
 import {createAvatarAppearance} from '../../drifmaker-avatar.mjs';
 const source=readFileSync(new URL('../../showroom-avatar.js',import.meta.url),'utf8');
 test('avatar clones share geometry but own their skeleton and pose',()=>{
@@ -80,7 +80,7 @@ function animationPipeline(legacy){
  const multiplayer=readFileSync(new URL('../../showroom-multiplayer.js',import.meta.url),'utf8');
  let update=multiplayer.slice(multiplayer.indexOf('  if(p.avatar){'),multiplayer.indexOf('  if(p.layoutDirty)'));
  if(legacy)update=update.replace('p.avatar.update(dt,velocity,p.holding,sample.pitch,sample);','p.avatar.update(dt,velocity,p.holding,sample.pitch,sample);p.group.updateWorldMatrix(true,true);');
- const updateContext=vm.createContext({normalizeAppearance,characterId,THREE,normalizePose,normalizePoseTime,jumpHeight,socketPosition:new THREE.Vector3()});
+ const updateContext=vm.createContext({normalizeAppearance,characterId,THREE,normalizePose,normalizePoseTime,jumpHeight,eyeAboveFeet,socketPosition:new THREE.Vector3()});
  vm.runInContext(`function updatePeer(p,sample,dt,velocity){${update}}`,updateContext);
  return {create:context.createShowroomAvatar,update:updateContext.updatePeer};
 }

@@ -1862,7 +1862,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-40"),
+    import("./showroom.js?v=showroom-controls-41"),
     import("./showroom-hand.js?v=10"),
     createShowroomBridge(),
   ]);
@@ -2083,7 +2083,21 @@ async function createShowroomBridge() {
       await ensureFavoriteCollectionCards();
       return CARDS.some((card,index)=>favorites.has(favoriteKey(index)));
     },
-    open: async entry => {
+    prewarm: () => prewarmShowroomBinder(),
+    async open(entry) {
+      await this.openEntry(entry);
+      // Link the binder's programs before it lifts off the table.
+      await ensureBinderEnvironment();
+      await compileBinderScenePrograms();
+      // One frame now, while the binder still sits on the table: anything the
+      // background compile could not finish (no parallel-compile support) is
+      // paid here instead of on the first frame of the flight.
+      if (galleryOpen && isBinderMode && !els.binderPanel.hidden) {
+        resizeBinderRenderer();
+        renderBinderSceneOnce({ includePreload: false, immediateCamera: true });
+      }
+    },
+    openEntry: async entry => {
       showroomBinderEntry = entry;
       if(entry.favorites) {
         WALLET_ROUTE_ADDRESS = "";walletRouteProfile = null;
@@ -14412,36 +14426,83 @@ function initBinderScene() {
 // A soft studio environment gives clearcoat on cards, covers and table props
 // something to reflect, so highlights travel across them as pages move. It is
 // built once, off the critical path, and the scene simply re-renders with it.
-function scheduleBinderEnvironment() {
-  if (binderEnvironmentTarget || binderEnvironmentPromise) return;
+function binderEnvironmentSupported() {
   // Environment lookups roughly double the per-pixel cost of the card material,
   // so phones and low-memory devices keep the plain three-light setup.
-  if (MEMORY_CONSTRAINED_DEVICE || window.matchMedia?.("(pointer: coarse)")?.matches) return;
-  const build = () => {
-    binderEnvironmentPromise = import("./vendor/RoomEnvironment.js?v=three-r165-room-env-1")
-      .then(({ RoomEnvironment }) => {
-        if (!binderRenderer || !binderScene) return null;
-        const room = new RoomEnvironment();
-        const pmrem = new THREE.PMREMGenerator(binderRenderer);
-        binderEnvironmentTarget = pmrem.fromScene(room, 0.04);
-        room.dispose();
-        pmrem.dispose();
-        binderScene.environment = binderEnvironmentTarget.texture;
-        binderScene.environmentIntensity = BINDER_ENVIRONMENT_INTENSITY;
-        // The environment adds diffuse fill of its own; trim the hemisphere light so art keeps its contrast.
-        if (binderAmbientLight) binderAmbientLight.intensity = 1.1;
-        requestBinderRenderOnce();
-        return binderEnvironmentTarget;
-      })
-      .catch((error) => {
-        binderEnvironmentPromise = null;
-        console.warn("Binder environment unavailable", error);
-      });
-  };
+  return !(MEMORY_CONSTRAINED_DEVICE || window.matchMedia?.("(pointer: coarse)")?.matches);
+}
+
+// Builds the environment now and resolves once it is on the scene. Adding it
+// changes every lit material's shader, so callers that are about to compile
+// the binder's programs await this first.
+function ensureBinderEnvironment() {
+  if (binderEnvironmentTarget || !binderEnvironmentSupported()) return Promise.resolve(binderEnvironmentTarget);
+  if (binderEnvironmentPromise) return binderEnvironmentPromise;
+  binderEnvironmentPromise = import("./vendor/RoomEnvironment.js?v=three-r165-room-env-1")
+    .then(({ RoomEnvironment }) => {
+      if (!binderRenderer || !binderScene) return null;
+      const room = new RoomEnvironment();
+      const pmrem = new THREE.PMREMGenerator(binderRenderer);
+      binderEnvironmentTarget = pmrem.fromScene(room, 0.04);
+      room.dispose();
+      pmrem.dispose();
+      binderScene.environment = binderEnvironmentTarget.texture;
+      binderScene.environmentIntensity = BINDER_ENVIRONMENT_INTENSITY;
+      // The environment adds diffuse fill of its own; trim the hemisphere light so art keeps its contrast.
+      if (binderAmbientLight) binderAmbientLight.intensity = 1.1;
+      requestBinderRenderOnce();
+      return binderEnvironmentTarget;
+    })
+    .catch((error) => {
+      binderEnvironmentPromise = null;
+      console.warn("Binder environment unavailable", error);
+      return null;
+    });
+  return binderEnvironmentPromise;
+}
+
+function scheduleBinderEnvironment() {
+  if (binderEnvironmentTarget || binderEnvironmentPromise || !binderEnvironmentSupported()) return;
+  // The show floor builds it during its own warm-up (prewarmShowroomBinder), so
+  // the work never lands while a binder is flying to the visitor.
+  if (IS_SHOWROOM) return;
+  const build = () => { void ensureBinderEnvironment(); };
   if (typeof window.requestIdleCallback === "function") {
     window.requestIdleCallback(build, { timeout: 1200 });
   } else {
     window.setTimeout(build, 200);
+  }
+}
+
+// Show floor only. Creating the binder's WebGL context and linking its shader
+// programs used to happen on the first pickup, inside the pickup animation.
+// Warm-up does the context, static geometry and environment ahead of time;
+// compileBinderScenePrograms then links whatever a freshly opened binder needs
+// off the main thread, before the binder leaves the table.
+let showroomBinderPrewarmPromise = null;
+function prewarmShowroomBinder() {
+  showroomBinderPrewarmPromise ||= (async () => {
+    initBinderScene();
+    await ensureBinderEnvironment();
+    await compileBinderScenePrograms();
+  })().catch((error) => { console.warn("Binder warm-up skipped", error); });
+  return showroomBinderPrewarmPromise;
+}
+
+async function compileBinderScenePrograms() {
+  if (binderContextLost || !binderRenderer || !binderScene || !binderCamera) return;
+  if (typeof binderRenderer.compileAsync !== "function") return;
+  try {
+    binderScene.updateMatrixWorld(true);
+    binderCamera.updateMatrixWorld(true);
+    // Resolves when every program is linked; with KHR_parallel_shader_compile
+    // the driver does that in the background while the show floor keeps drawing.
+    await Promise.race([
+      binderRenderer.compileAsync(binderScene, binderCamera),
+      new Promise((resolve) => window.setTimeout(resolve, 4000)),
+    ]);
+  } catch (error) {
+    console.warn("Binder shader warm-up failed", error);
   }
 }
 

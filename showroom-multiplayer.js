@@ -1,4 +1,4 @@
-import {jumpHeight} from './showroom-locomotion.mjs?v=2';
+import {eyeAboveFeet} from './showroom-locomotion.mjs?v=3';
 import {chatAnchor,chatVisibleThroughDoor} from './showroom-chat-projection.mjs';
 import {createChatBubble} from './showroom-chat.js?v=5';
 import {createShowroomAvatar} from './showroom-avatar.js?v=42';
@@ -75,7 +75,9 @@ export function createShowroomMultiplayer({local=false,scene,room,camera,portal,
   const velocity=p.previous&&dt>0?Math.hypot(sample.x-p.previous.x,sample.z-p.previous.z)/dt:0;p.previous=sample;
   p.group.position.set(sample.x,sample.y,sample.z);p.group.rotation.y=sample.yaw;
   if(p.avatar){
-   p.avatar.model.position.y=-sample.y+jumpHeight(sample.jumpTime??-1);
+   // The eye height is what travels, so the feet follow from it: on the
+   // floor, in a hop of any height, or up on a table.
+   p.avatar.model.position.y=Math.max(-sample.y,-eyeAboveFeet(sample.crouch||0,sample.jumpTime??-1));
    p.avatar.update(dt,velocity,p.holding,sample.pitch,sample);
    // The socket query updates its animated ancestors without walking the
    // whole avatar (and every held card) again before the render pass.
