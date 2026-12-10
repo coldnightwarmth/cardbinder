@@ -65,7 +65,10 @@ test('frozen showroom descendants retain their local pose throughout pickup and 
   const pickup = context.tween(item);
   frames.shift()(275);
   scene.updateMatrixWorld();
-  assertVector(group.position, home.clone().lerp(destination, .5), 'halfway pickup position');
+  // Halfway along the line, plus the top of the lift arc.
+  const halfway = home.clone().lerp(destination, .5);
+  halfway.y += Math.min(.11, home.distanceTo(destination) * .1);
+  assertVector(group.position, halfway, 'halfway pickup position');
   const expectedWorld = group.matrixWorld.clone().multiply(model.matrix).multiply(cover.matrix);
   assert.deepEqual(cover.matrixWorld.elements, expectedWorld.elements);
   frames.shift()(550);

@@ -1731,6 +1731,12 @@ let binderTargetClosure = 0;
 let binderShellState = null;
 let binderOuterFlipState = null;
 let binderBendDirection = 1;
+// Page columns flex on springs: a fast turn whips them, a slow drag keeps them
+// stiff, and the outer column trails and settles after the page lands.
+let binderBendDeltaSeconds = 0;
+let binderBendSpeed = 0;
+let binderBendLastTurn = 0;
+let binderBendUnsettled = false;
 let binderSinglePageSide = null;
 let binderSinglePageSideTouched = false;
 let binderLastWidth = 0;
@@ -1862,7 +1868,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-43"),
+    import("./showroom.js?v=showroom-controls-44"),
     import("./showroom-hand.js?v=10"),
     createShowroomBridge(),
   ]);
@@ -2229,7 +2235,8 @@ function createShowroomBinderModel(artwork, cardCount, collectionId = ACTIVE_COL
   shell.position.z = -BINDER_COVER_Z + BINDER_COVER_THICKNESS / 2;
   model.add(shell);
   const leaves = Math.min(10, Math.max(1, Math.ceil(cardCount / BINDER_PAGE_SLOTS)));
-  const pageMaterial = new THREE.MeshStandardMaterial({ color: 0x282d2d, roughness: .56, metalness: .08 });
+  // Stacked plastic leaves: glossier than the cover so their edges catch the floor lights.
+  const pageMaterial = new THREE.MeshStandardMaterial({ color: 0x2b3030, roughness: .34, metalness: .1, envMapIntensity: 1.2 });
   const pages = new THREE.InstancedMesh(createRoundedCoreGeometry(
     BINDER_PAGE_WIDTH, BINDER_PAGE_HEIGHT, .018, .045,
   ), pageMaterial, leaves);
@@ -16301,12 +16308,15 @@ function createBinderCoverShellModel({
 } = {}) {
   const shell = new THREE.Group();
   const coverMaterial = createBinderCoverMaterial(showroomCover?.settings, showroomCollection);
+  // Polished steel rings. The faint emissive floor keeps them readable on
+  // devices that run without an environment map to reflect.
   const ringMaterial = new THREE.MeshStandardMaterial({
-    color: 0x2a2927,
-    roughness: 0.82,
-    metalness: 0.12,
-    emissive: 0x020202,
-    emissiveIntensity: 0.08,
+    color: 0xcfd3d6,
+    roughness: 0.3,
+    metalness: 0.9,
+    emissive: 0x2c2e30,
+    emissiveIntensity: 0.5,
+    envMapIntensity: 1.25,
     transparent: true,
     depthWrite: false,
   });
@@ -16411,8 +16421,13 @@ function createBinderCoverShellModel({
       spineHeight * BINDER_SPINE_SEAM_HEIGHT_RATIO,
       0.012,
     ),
-    new THREE.MeshBasicMaterial({
-      color: 0x050505,
+    // The rings' mounting bar: dark brushed steel that still reads as the
+    // gutter between the two page stacks.
+    new THREE.MeshStandardMaterial({
+      color: 0x33363a,
+      roughness: 0.46,
+      metalness: 0.8,
+      emissive: 0x08090a,
       depthWrite: true,
       depthTest: true,
       transparent: true,
@@ -16426,9 +16441,9 @@ function createBinderCoverShellModel({
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(
         0.24,
-        0.018,
-        12,
-        28,
+        0.021,
+        16,
+        44,
         BINDER_RING_VISIBLE_ARC,
       ),
       ringMaterial,
@@ -16440,8 +16455,47 @@ function createBinderCoverShellModel({
     rings.push(ring);
   }
 
+  // Two soft shadows ground the viewer's own binder: one down the gutter,
+  // where the pages dip toward the rings, and one under the covers for when
+  // it lies on the table. The show floor draws its own under each binder.
+  let gutterShadow = null;
+  let tableShadow = null;
+  if (!showroomCover && !showroomCollection) {
+    gutterShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, spineHeight * 0.985),
+      new THREE.MeshBasicMaterial({
+        map: createBinderGutterShadowTexture(),
+        color: 0x000000,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    gutterShadow.position.set(0, 0, 0.084);
+    gutterShadow.renderOrder = 26;
+    shell.add(gutterShadow);
+    tableShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({
+        map: createBinderTableShadowTexture(),
+        color: 0x000000,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        depthTest: false,
+        toneMapped: false,
+      }),
+    );
+    tableShadow.renderOrder = -90;
+    tableShadow.visible = false;
+    shell.add(tableShadow);
+  }
+
   return {
     shell,
+    gutterShadow,
+    tableShadow,
     leftPivot,
     leftCover,
     frontCoverEmblem,
@@ -16571,6 +16625,29 @@ function applyBinderShellClosureGeometry(shellState, closure) {
   const ringOpacity = hardwareOpacity * hardwareOpacity;
   ringMaterial.opacity = ringOpacity;
   for (const ring of rings) ring.visible = ringOpacity > 0.01;
+  if (shellState.gutterShadow) {
+    shellState.gutterShadow.material.opacity = hardwareOpacity * 0.46;
+    shellState.gutterShadow.visible = hardwareOpacity > 0.01;
+  }
+  if (shellState.tableShadow) {
+    // Follows the footprint from an open spread to a closed book on one side.
+    const tableShadow = shellState.tableShadow;
+    const openHalf = BINDER_COVER_OUTER_X;
+    const closedHalf = (BINDER_COVER_OUTER_X + spineHalfWidth) / 2;
+    const half = THREE.MathUtils.lerp(openHalf, closedHalf, progress);
+    // The texture keeps 44 of its 256 pixels on each side for the falloff, so
+    // size the quad to put the dense part just under the covers' edge.
+    const inner = 168 / 256;
+    tableShadow.scale.set((half * 2 - 0.1) / inner, (shellState.coverHeight - 0.1) / inner, 1);
+    tableShadow.position.set(
+      -direction * progress * BINDER_CLOSED_COVER_CENTER_X,
+      -0.17,
+      coverZ - BINDER_COVER_THICKNESS / 2 - 0.004,
+    );
+    const lying = clamp(binderTableViewProgress, 0, 1);
+    tableShadow.material.opacity = 0.85 * lying * lying;
+    tableShadow.visible = lying > 0.02;
+  }
   return { direction, progress };
 }
 
@@ -17481,15 +17558,7 @@ function addBinderPageSheets(group, columnPivots, materials) {
   });
   frostMaterial.forceSinglePass = true;
 
-  const glossMaterial = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: BINDER_GLOSS_REST_OPACITY,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    depthTest: true,
-  });
-  glossMaterial.forceSinglePass = true;
+  const glossMaterial = createBinderSleeveSheenMaterial();
 
   for (let column = 0; column < BINDER_COLUMNS; column += 1) {
     const columnPivot = columnPivots[column] || columnPivots[0];
@@ -17512,9 +17581,86 @@ function addBinderPageSheets(group, columnPivots, materials) {
     const gloss = new THREE.Mesh(getBinderColumnGlossGeometry(), glossMaterial.clone());
     gloss.position.set(x, 0, 0.052);
     gloss.renderOrder = 18;
+    gloss.onBeforeRender = syncBinderSleeveSheenOpacity;
     markBinderSheetLayer(gloss, BINDER_GLOSS_REST_OPACITY, BINDER_GLOSS_ACTIVE_OPACITY);
     columnPivot.group.add(gloss);
   }
+}
+
+// The plastic over each column of pockets. Where the old layer was a flat
+// white tint, this one answers to the viewing angle: a broad sheen that
+// shifts across the page, a tight glint that sweeps over it mid-turn, and a
+// faint vertical ripple so the film never looks perfectly flat.
+function createBinderSleeveSheenMaterial() {
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uOpacity: { value: BINDER_GLOSS_REST_OPACITY },
+      uRest: { value: BINDER_GLOSS_REST_OPACITY },
+      // The scene's key and rim lights.
+      uLight: { value: new THREE.Vector3(2.6, 4.3, 7.4).normalize() },
+      uRim: { value: new THREE.Vector3(-4.6, 2.1, 3.8).normalize() },
+    },
+    // Many of these layers overlap across a whole spread, so the per-pixel
+    // work is kept to two sines and a handful of multiplies: the lighting
+    // terms are worked out at the four corners and the ripple only nudges them.
+    vertexShader: `
+      uniform vec3 uLight;
+      uniform vec3 uRim;
+      varying vec2 vUv;
+      varying vec4 vKeyRim;
+      varying float vFacing;
+      void main() {
+        vUv = uv;
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vec3 view = normalize(cameraPosition - world.xyz);
+        vec3 normal = normalize(mat3(modelMatrix) * normal);
+        if (dot(normal, view) < 0.0) normal = -normal;
+        vec3 across = normalize(cross(vec3(0.0, 1.0, 0.0), normal) + vec3(0.0001, 0.0, 0.0));
+        vec3 keyHalf = normalize(view + uLight);
+        vec3 rimHalf = normalize(view + uRim);
+        vKeyRim = vec4(dot(normal, keyHalf), dot(across, keyHalf), dot(normal, rimHalf), dot(across, rimHalf));
+        vFacing = dot(normal, view);
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      uniform float uRest;
+      varying vec2 vUv;
+      varying vec4 vKeyRim;
+      varying float vFacing;
+      void main() {
+        float ripple = sin(vUv.x * 34.0 + sin(vUv.y * 6.0) * 1.4) * 0.04 + (vUv.y - 0.5) * 0.03;
+        float key = clamp(vKeyRim.x + ripple * vKeyRim.y, 0.0, 1.0);
+        float rim = clamp(vKeyRim.z + ripple * vKeyRim.w, 0.0, 1.0);
+        // Powers by repeated squaring: 16 for the broad sheen, 128 for the glint.
+        float k = key * key; k *= k; k *= k; k *= k;
+        float r = rim * rim; r *= r; r *= r; r *= r;
+        float sheen = k + r * 0.6;
+        float kk = k * k; kk *= kk; kk *= kk;
+        float rr = r * r; rr *= rr; rr *= rr;
+        float glint = kk + rr * 0.7;
+        float graze = 1.0 - clamp(vFacing, 0.0, 1.0);
+        float edge = graze * graze * graze;
+        // The layer's own opacity still fades it with the page; the light
+        // response rides on top at a strength the old flat tint never had.
+        float presence = uOpacity / uRest;
+        float alpha = uOpacity * 0.35 + presence * (sheen * 0.03 + glint * 0.2 + edge * 0.12);
+        gl_FragColor = vec4(vec3(1.0), clamp(alpha, 0.0, 0.5));
+      }
+    `,
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    depthTest: true,
+  });
+  material.opacity = BINDER_GLOSS_REST_OPACITY;
+  material.forceSinglePass = true;
+  return material;
+}
+
+function syncBinderSleeveSheenOpacity(renderer, scene, camera, geometry, material) {
+  if (material.uniforms?.uOpacity) material.uniforms.uOpacity.value = material.opacity;
 }
 
 function getBinderColumnSheetCenterX(column) {
@@ -23012,6 +23158,15 @@ function updateBinderAnimation(frameTime = performance.now()) {
   }
   const evilTableSwapActive = updateEvilBinderTableSwap(now);
   turnActive = turnActive || evilTableSwapActive;
+  // How fast the pages are actually moving (in turns a second), whether a
+  // finger or the animation is moving them. Columns still flexing keep the
+  // loop alive until they have settled.
+  const bendSeconds = deltaMs / 1000;
+  const turnSpeed = Math.abs(binderTurn - binderBendLastTurn) / Math.max(bendSeconds, 0.001);
+  binderBendLastTurn = binderTurn;
+  binderBendSpeed += (Math.min(turnSpeed, 12) - binderBendSpeed) * (1 - Math.exp(-bendSeconds * 12));
+  const bendWasUnsettled = binderBendUnsettled;
+  turnActive = turnActive || bendWasUnsettled;
 
   const interactionActive = now < binderInteractionActiveUntil;
   const introNoteFadeActive = updateBinderIntroNoteModeOpacity(now);
@@ -23024,7 +23179,10 @@ function updateBinderAnimation(frameTime = performance.now()) {
     });
   }
   if (turnActive || tableViewActive || !wasIdleOnly || introNoteFadeActive) {
+    binderBendUnsettled = false;
+    binderBendDeltaSeconds = bendSeconds;
     updateBinderPageTransforms();
+    binderBendDeltaSeconds = 0;
   }
   updateBinderCameraFrame(false, deltaMs);
   const cameraMoving = isBinderCameraMoving();
@@ -23287,11 +23445,42 @@ function getBinderStackRestProgress(turnFraction, isTurning) {
 }
 
 function applyBinderColumnBend(page, rawTurn) {
-  const bend = BINDER_PAGE_COLUMN_BEND * Math.sin(rawTurn * Math.PI) * 1.3 * -Math.sign(binderBendDirection || 1);
+  // 0.7x on a slow drag up to 1.5x on a quick flick.
+  const whip = THREE.MathUtils.lerp(0.7, 1.5, clamp(binderBendSpeed / 5, 0, 1));
+  const bend = BINDER_PAGE_COLUMN_BEND * Math.sin(rawTurn * Math.PI) * 1.3 * whip
+    * -Math.sign(binderBendDirection || 1);
   const middlePivot = page.columnPivots?.[1]?.group;
   const outerPivot = page.columnPivots?.[2]?.group;
-  if (middlePivot) middlePivot.rotation.y = bend * 0.58;
-  if (outerPivot) outerPivot.rotation.y = bend * 0.72;
+  const flex = page.bendFlex || (page.bendFlex = { middle: 0, middleVelocity: 0, outer: 0, outerVelocity: 0 });
+  const dt = binderBendDeltaSeconds;
+  if (!(dt > 0)) {
+    // Called outside the animation loop (a rebuild, a jump): no motion to carry.
+    flex.middle = bend * 0.58;
+    flex.outer = bend * 0.78;
+    flex.middleVelocity = flex.outerVelocity = 0;
+  } else {
+    // Semi-implicit damped springs; the outer column is the softer of the two.
+    const step = (value, velocity, target, frequency, damping) => {
+      const nextVelocity = (velocity + (target - value) * frequency * frequency * dt)
+        / (1 + 2 * damping * frequency * dt);
+      return [value + nextVelocity * dt, nextVelocity];
+    };
+    [flex.middle, flex.middleVelocity] = step(flex.middle, flex.middleVelocity, bend * 0.58, 36, 0.85);
+    [flex.outer, flex.outerVelocity] = step(flex.outer, flex.outerVelocity, bend * 0.78, 21, 0.7);
+    if (
+      Math.abs(flex.outer - bend * 0.78) > 0.0004
+      || Math.abs(flex.middle - bend * 0.58) > 0.0004
+      || Math.abs(flex.outerVelocity) > 0.004
+    ) {
+      binderBendUnsettled = true;
+    } else {
+      flex.middle = bend * 0.58;
+      flex.outer = bend * 0.78;
+      flex.middleVelocity = flex.outerVelocity = 0;
+    }
+  }
+  if (middlePivot) middlePivot.rotation.y = flex.middle;
+  if (outerPivot) outerPivot.rotation.y = flex.outer;
 }
 
 function getBinderStackCoverProgress({ pageIndex, activeIndex, easedTurn, isTurning, forwardTurn }) {
@@ -23893,8 +24082,12 @@ function createBinderCoverMaterial(coverSettings = null, independent = false) {
   const material = new THREE.MeshStandardMaterial({
     color: colorFaithful ? 0x000000 : palette.base,
     map,
-    roughness: 0.9,
+    roughness: 0.84,
     metalness: 0.015,
+    // Pebbled leatherette: the grain only shows where light rakes across it.
+    bumpMap: createBinderCoverGrainTexture(),
+    bumpScale: 1.1,
+    roughnessMap: createBinderCoverGrainTexture(),
     emissive: colorFaithful ? palette.base : palette.baseEmissive,
     emissiveMap: colorFaithful ? map : null,
     emissiveIntensity: colorFaithful ? 1 : BINDER_COVER_BASE_EMISSIVE_INTENSITY,
@@ -23939,6 +24132,118 @@ function getBinderCoverColorPalette() {
     tableEmissive: binderCoverCustomTableEmissive,
     custom: hasCustomColor,
   };
+}
+
+// A tiling pebble grain shared by every cover and spine. One channel layout
+// serves both uses: height for the bump map and (in green) roughness, so the
+// tops of the grain are a touch glossier than the creases between them.
+let binderCoverGrainTexture = null;
+function createBinderCoverGrainTexture() {
+  if (binderCoverGrainTexture) return binderCoverGrainTexture;
+  const size = 256;
+  const surface = document.createElement("canvas");
+  surface.width = size;
+  surface.height = size;
+  const ctx = surface.getContext("2d");
+  const imageData = ctx.createImageData(size, size);
+  // Worley-style cells: distance to the nearest of a wrapped scatter of points.
+  const cells = 22;
+  const points = [];
+  let seed = 0x51a7c3e9;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  for (let index = 0; index < cells * cells; index += 1) points.push(random(), random());
+  const cellSize = size / cells;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const cellX = Math.floor(x / cellSize);
+      const cellY = Math.floor(y / cellSize);
+      let nearest = Infinity;
+      for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+        for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
+          const neighbourX = (cellX + offsetX + cells) % cells;
+          const neighbourY = (cellY + offsetY + cells) % cells;
+          const point = (neighbourY * cells + neighbourX) * 2;
+          const dx = (cellX + offsetX + points[point]) * cellSize - x;
+          const dy = (cellY + offsetY + points[point + 1]) * cellSize - y;
+          nearest = Math.min(nearest, dx * dx + dy * dy);
+        }
+      }
+      const pebble = 1 - Math.min(1, Math.sqrt(nearest) / (cellSize * 0.78));
+      const height = Math.round(255 * (0.18 + 0.82 * Math.pow(pebble, 0.6)));
+      const index = (y * size + x) * 4;
+      imageData.data[index] = height;
+      imageData.data[index + 1] = 255 - Math.round(height * 0.2);
+      imageData.data[index + 2] = height;
+      imageData.data[index + 3] = 255;
+    }
+  }
+  ctx.putImageData(imageData, 0, 0);
+  const texture = new THREE.CanvasTexture(surface);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(3.2, 3.2);
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.needsUpdate = true;
+  binderCoverGrainTexture = texture;
+  return binderCoverGrainTexture;
+}
+
+let binderGutterShadowTexture = null;
+function createBinderGutterShadowTexture() {
+  if (binderGutterShadowTexture) return binderGutterShadowTexture;
+  const surface = document.createElement("canvas");
+  surface.width = 128;
+  surface.height = 8;
+  const ctx = surface.getContext("2d");
+  // Darkest at the rings, gone a third of a page out, with soft ends.
+  const gradient = ctx.createLinearGradient(0, 0, 128, 0);
+  gradient.addColorStop(0, "rgba(255,255,255,0)");
+  gradient.addColorStop(0.3, "rgba(255,255,255,0.16)");
+  gradient.addColorStop(0.44, "rgba(255,255,255,0.62)");
+  gradient.addColorStop(0.5, "rgba(255,255,255,1)");
+  gradient.addColorStop(0.56, "rgba(255,255,255,0.62)");
+  gradient.addColorStop(0.7, "rgba(255,255,255,0.16)");
+  gradient.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 128, 8);
+  binderGutterShadowTexture = new THREE.CanvasTexture(surface);
+  return binderGutterShadowTexture;
+}
+
+let binderTableShadowTexture = null;
+function createBinderTableShadowTexture() {
+  if (binderTableShadowTexture) return binderTableShadowTexture;
+  const size = 256;
+  const surface = document.createElement("canvas");
+  surface.width = size;
+  surface.height = size;
+  const ctx = surface.getContext("2d");
+  // Alpha from the distance to an inset slab: dense under the cover's edge,
+  // then a long soft tail. Written per pixel so every browser agrees.
+  const imageData = ctx.createImageData(size, size);
+  const inset = 44;
+  const half = size / 2 - inset;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const dx = Math.max(0, Math.abs(x + 0.5 - size / 2) - half);
+      const dy = Math.max(0, Math.abs(y + 0.5 - size / 2) - half);
+      const distance = Math.hypot(dx, dy) / inset;
+      const tail = Math.max(0, 1 - distance);
+      const alpha = 0.55 * tail * tail + 0.45 * Math.pow(Math.max(0, 1 - distance * 3.2), 2);
+      const index = (y * size + x) * 4;
+      imageData.data[index] = 255;
+      imageData.data[index + 1] = 255;
+      imageData.data[index + 2] = 255;
+      imageData.data[index + 3] = Math.round(255 * alpha);
+    }
+  }
+  ctx.putImageData(imageData, 0, 0);
+  binderTableShadowTexture = new THREE.CanvasTexture(surface);
+  return binderTableShadowTexture;
 }
 
 function createBinderCoverTexture() {

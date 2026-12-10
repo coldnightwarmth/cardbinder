@@ -949,6 +949,8 @@ export async function initShowroom(bridge) {
         try {
           const t=reduced?1:Math.min(1,(now-start)/duration), ease=t*t*(3-2*t);
           item.group.position.lerpVectors(from,to,ease); item.group.quaternion.slerpQuaternions(q,rot,ease);
+          // Lifted clear of the table in a shallow arc, not slid along a line.
+          item.group.position.y+=Math.min(.11,from.distanceTo(to)*.1)*Math.sin(Math.PI*ease);
           const coverShade=item.model?.userData.showroomCoverShade;
           if(coverShade) {
             const pickupProgress=returning?1-ease:ease;
