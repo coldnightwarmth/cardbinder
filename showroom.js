@@ -978,11 +978,28 @@ export async function initShowroom(bridge) {
       // binder simply waits in the hand until it can be opened.
       const guess=rememberedHeldFrame();
       const flight=tween(item,false,pickupPosition(item,guess));
-      let loaded=false;
-      const loading=bridge.open(item.entry,flight.catch(()=>{})).then(()=>{loaded=true;});
+      let loaded=false,putDown=false,release;
+      const released=new Promise(resolve=>{release=()=>{putDown=true;resolve('put');};});
+      // Checked when the viewer is about to take over, so a binder that was
+      // put back never opens behind the visitor's back.
+      const settled={then:(resolve,reject)=>flight.then(()=>putDown?reject(new Error('Binder was put back')):resolve(),reject)};
+      const loading=(loadSettling||Promise.resolve()).then(()=>bridge.open(item.entry,settled)).then(()=>{loaded=true;});
       loading.catch(()=>{});
       await flight;
-      if(!loaded)showHeldLoader(guess);
+      if(!loaded) {
+        showHeldLoader(guess,release);
+        const outcome=await Promise.race([loading,released]);
+        hideHeldLoader();
+        if(outcome==='put') {
+          // Whatever the load still does is undone before the next pickup.
+          loadSettling=loading.then(()=>{bridge.close();},()=>{});
+          await tween(item,true);active=null;
+          updateNearbyModels();warmNearby();
+          status.textContent=touchMode?touchExploreStatus():'WASD to walk · Mouse to look · Click an outlined binder';
+          hud.querySelector('#showroomEnter').hidden=touchMode || fallback || document.pointerLockElement===canvas;
+          return;
+        }
+      }
       await loading;
       // The measured spot can differ from the remembered one (a first visit,
       // a resized window): settle onto it before swapping in the viewer.
@@ -1002,18 +1019,37 @@ export async function initShowroom(bridge) {
       status.textContent='This binder could not load. Click it to retry.';
     } finally {hideHeldLoader();busy=false;}
   }
-  // Stands in for the viewer's page buttons while a held binder loads.
+  // Stands in for the viewer's page buttons while a held binder loads. As
+  // in the viewer, a click anywhere off the binder (or Escape) puts it back.
+  let loadSettling=null,heldRelease=null;
+  const heldCatcher=document.createElement('div');heldCatcher.id='showroomHeldCatcher';heldCatcher.hidden=true;
   const heldLoader=document.createElement('div');
   heldLoader.id='showroomHeldLoader';heldLoader.hidden=true;heldLoader.setAttribute('role','status');heldLoader.setAttribute('aria-label','Loading binder');
   heldLoader.innerHTML='<i></i><i></i><i></i><i></i>';
-  document.body.append(heldLoader);
-  function showHeldLoader(frame) {
-    const below=(1-frame.bottom.y)/2*innerHeight;
-    heldLoader.style.left=`${(frame.center.x+1)/2*innerWidth}px`;
-    heldLoader.style.top=`${Math.min(innerHeight-44,below+34)}px`;
-    heldLoader.hidden=false;document.body.classList.add('showroom-holding');
+  document.body.append(heldCatcher,heldLoader);
+  const heldRect={left:0,right:0,top:0,bottom:0};
+  function putHeldBack(event) {
+    if(!heldRelease)return;
+    if(event?.type==='pointerdown') {
+      if(event.clientX>heldRect.left&&event.clientX<heldRect.right&&event.clientY>heldRect.top&&event.clientY<heldRect.bottom)return;
+      // Capture again inside the gesture, as the viewer's own return does.
+      if(!fallback && !touchMode) lock(true);
+    }
+    event?.preventDefault();event?.stopPropagation();
+    const release=heldRelease;heldRelease=null;release();
   }
-  function hideHeldLoader() {heldLoader.hidden=true;document.body.classList.remove('showroom-holding');}
+  heldCatcher.addEventListener('pointerdown',putHeldBack);
+  window.addEventListener('keydown',event=>{if(event.code==='Escape'&&heldRelease)putHeldBack(event);},true);
+  function showHeldLoader(frame,release) {
+    const px=point=>({x:(point.x+1)/2*innerWidth,y:(1-point.y)/2*innerHeight});
+    const top=px(frame.top),bottom=px(frame.bottom),half=(bottom.y-top.y)*.375;
+    Object.assign(heldRect,{left:top.x-half,right:top.x+half,top:top.y,bottom:bottom.y});
+    heldLoader.style.left=`${px(frame.center).x}px`;
+    heldLoader.style.top=`${Math.min(innerHeight-44,bottom.y+34)}px`;
+    heldRelease=release;
+    heldLoader.hidden=heldCatcher.hidden=false;document.body.classList.add('showroom-holding');
+  }
+  function hideHeldLoader() {heldRelease=null;heldLoader.hidden=heldCatcher.hidden=true;document.body.classList.remove('showroom-holding');}
   async function openFavorites() {
     if(active || busy || columns.selecting)return;
     busy=true;
