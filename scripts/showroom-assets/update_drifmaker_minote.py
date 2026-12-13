@@ -41,7 +41,7 @@ for category,ids in MN_VARIANTS.items():
 m['poses']=POSE_IDS;m['clips']=[{'name':a.name,'seconds':(a.frame_range[1]-a.frame_range[0])/30} for a in bpy.data.actions]
 m['earCompatibleHeads']=list(dict.fromkeys(m.get('earCompatibleHeads',[])+MN_EAR_HEADS));m['legOverrideTops']=list(dict.fromkeys(m.get('legOverrideTops',[])+MN_FULLBODY))
 m['parts']=[{'name':o.name,'vertices':len(o.data.vertices),'triangles':sum(len(p.vertices)-2 for p in o.data.polygons)} for o in pieces]
-m['minoteSource']='https://cards.art/minotecurator/';m['categories']['bodyStyles']=list(dict.fromkeys(m['categories'].get('bodyStyles',[])+[r['id'] for r in MN_CATALOG['bodyStyle']]))
+m['minoteSource']='https://cards.art/minote/';m['categories']['bodyStyles']=list(dict.fromkeys(m['categories'].get('bodyStyles',[])+[r['id'] for r in MN_CATALOG['bodyStyle']]))
 (OUT/'manifest.json').write_text(json.dumps(m,indent=2))
 names={'Drif_Body','Drif_Head_original','Drif_Eyes_classic','Drif_Mouth_original','Drif_Nose_original','Drif_Ears_original','Drif_Brows_original','Drif_Shirt_original','Drif_Legs_original','Drif_Accessory_original'}
 for o in pieces:o.hide_set(o.name not in names);o.hide_render=o.name not in names

@@ -1,11 +1,13 @@
 import * as THREE from "three";
-import { loadCardPreviewImage } from "./card-preview-loader.mjs?v=2";
-import { SUPPORTED_WALLET_CATALOG_VERSION } from "./supported-wallet-catalog.mjs";
-import { COLLECTION_CARD_COUNTS } from "./collection-card-counts.mjs";
-import { BROWSER_TRAIT_CATALOG } from "./browser-traits-catalog.js?v=browser-traits-13";
+import { getMiNoteCardRecord } from "./minote-collection.mjs";
+import { loadCardPreviewImage } from "./card-preview-loader.mjs?v=3";
+import { SUPPORTED_WALLET_CATALOG_VERSION } from "./supported-wallet-catalog.mjs?v=2";
+import { COLLECTION_CARD_COUNTS } from "./collection-card-counts.mjs?v=2";
+import { BROWSER_TRAIT_CATALOG } from "./browser-traits-catalog.js?v=browser-traits-14";
 import { CARD_NFT_ANIMATED } from "./cardnft-animated.js";
 import { CARD_NFT_ANIMATED_SPRITES } from "./cardnft-animated-sprites.js";
 import {
+  TENSOR_LISTING_SUMMARIES,
   TENSOR_LISTED_CARD_IDS,
   TENSOR_LISTED_CARD_MINTS,
 } from "./marketplace-status.js?v=marketplace-status-7";
@@ -29,6 +31,7 @@ import { CARD_NFT_2_COMMON_IDS } from "./cardnft2-common-ids.js?v=cardnft2-commo
 import { SWAG_PACK_TRANSPARENT_STICKER_FILES } from "./swag-pack-stickers.js?v=swag-pack-transparent-1";
 
 const COLLECTION_DATA_SPECS = {
+  minote: { module: "./minote-data.js?v=minote-1", exportName: "MINOTE_CARDS" },
   godsofdestiny: { module: "./godsofdestiny-data.js?v=godsofdestiny-cropped-3", exportName: "GODSOFDESTINY_CARDS" },
   cardnft1: { module: "./cardnft-data.js?v=cardnft1-1", exportName: "CARD_NFTS" },
   cardnft2: { module: "./cardnft2-data.js?v=cardnft2-3", exportName: "CARD_NFT_2S" },
@@ -76,6 +79,19 @@ function getBrowserTraitConfig(collectionId) {
 }
 
 const COLLECTION_CONFIGS = {
+  minote: {
+    id: "minote",
+    label: "Mi Note Cards",
+    introLabel: "mi note cards",
+    cards: getInitialCollectionCards("minote"),
+    traitCategories: getBrowserTraitConfig("minote").categories,
+    traitModule: getBrowserTraitConfig("minote").module,
+    traits: null,
+    traitFiltersEnabled: true,
+    backImage: "assets/poncho/backs/poncho-pack.webp?v=pokemon-english-1",
+    path: "/minote/",
+    introGroup: "community",
+  },
   godsofdestiny: {
     id: "godsofdestiny",
     label: "Valkyrie Order - Gods Of Destiny",
@@ -357,6 +373,7 @@ const COMMUNITY_COVER_COLLECTION_ORDER = [
   "sweetcurse",
   "igorsquest",
   "godsofdestiny",
+  "minote",
 ];
 const MIXED_COLLECTION_SORT_ORDER = new Map(
   COMMUNITY_COVER_COLLECTION_ORDER.map((collectionId, index) => [collectionId, index]),
@@ -653,7 +670,7 @@ const SOLANA_TOKEN_PROGRAM_IDS = [
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
 ];
-const CARD_NFT_COLLECTION_SYMBOLS = ["cardnft", "card_nft_2", "poncho_drifella"];
+const CARD_NFT_COLLECTION_SYMBOLS = ["cardnft", "card_nft_2", "poncho_drifella", "minote"];
 const CARD_NFT_2_WALLET_API_URL = "https://cardnft2.taile73682.ts.net/wallet";
 const MAGIC_EDEN_API_URL = "https://api-mainnet.magiceden.dev/v2";
 const FAVORITES_STORAGE_KEY = "cardnft:favorites:v1";
@@ -696,7 +713,10 @@ let showroomHand = null;
 const showroomDisplayGroups = new Set();
 let showroomBinderEntry = null;
 let WALLET_ROUTE_ADDRESS = getWalletAddressFromPathname(window.location.pathname);
-const WALLET_AUTH_API_BASE_URL = IS_SHOWROOM ? WALLET_PUBLIC_API_BASE_URL : getWalletAuthApiBaseUrl();
+const localShowroom = IS_SHOWROOM && window.location.hostname === "localhost"
+  && new URLSearchParams(window.location.search).has("multiplayerLocal");
+const WALLET_AUTH_API_BASE_URL = IS_SHOWROOM && !localShowroom
+  ? WALLET_PUBLIC_API_BASE_URL : getWalletAuthApiBaseUrl();
 const WALLET_BINDER_DIRECTORY_ARRIVAL = readWalletBinderDirectoryArrival(WALLET_ROUTE_ADDRESS);
 
 function usesEvilBinderPresentation() {
@@ -1868,7 +1888,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-44"),
+    import("./showroom.js?v=showroom-controls-45"),
     import("./showroom-hand.js?v=10"),
     createShowroomBridge(),
   ]);
@@ -3188,13 +3208,19 @@ function applyGalleryUrlState(state) {
   );
 }
 
+function hasListingSnapshot(collectionId) {
+  return Object.hasOwn(TENSOR_LISTING_SUMMARIES, collectionId);
+}
+
 function getValidGallerySortCategory(category) {
   const value = String(category || "").trim();
   if (!value || value === "all") return "all";
   if (value === COLLECTION_SORT_VALUE) {
     return isMixedCollectionGallery() ? COLLECTION_SORT_VALUE : "all";
   }
-  if (value === LISTED_SORT_VALUE) return LISTED_SORT_VALUE;
+  if (value === LISTED_SORT_VALUE) {
+    return isMixedCollectionGallery() || hasListingSnapshot(ACTIVE_COLLECTION_ID) ? LISTED_SORT_VALUE : "all";
+  }
   if (value === WALLET_TRADE_FILTER_VALUE) return WALLET_TRADE_FILTER_VALUE;
   return TRAIT_FILTERS_ENABLED ? getValidTraitSortCategory(value) : "all";
 }
@@ -3293,7 +3319,7 @@ function populateTraitSortOptions() {
   const listedOption = document.createElement("option");
   listedOption.value = LISTED_SORT_VALUE;
   listedOption.textContent = "listed";
-  els.traitSortSelect.append(listedOption);
+  if (mixedCollections || hasListingSnapshot(ACTIVE_COLLECTION_ID)) els.traitSortSelect.append(listedOption);
   if (mixedCollections) {
     const collectionOption = document.createElement("option");
     collectionOption.value = COLLECTION_SORT_VALUE;
@@ -7539,7 +7565,7 @@ function getCardTraitEntries(index) {
       filterable: false,
     });
   }
-  orderedEntries.push({
+  if (hasListingSnapshot(collection.id)) orderedEntries.push({
     collection: collection.id,
     category: "listed?",
     value: card?.listed ? "true" : "false",
@@ -11999,6 +12025,19 @@ async function refreshGlobalTradeStatuses(options = {}) {
   return globalTradeStatusRefreshPromise;
 }
 
+function updateCardStatus(index, status, mint) {
+  const card = CARDS[index];
+  if (card.status === status && card.mint === mint) return false;
+  const previousMint = String(card.mint || "").trim();
+  if (previousMint && previousMint !== mint && CARD_NFT_MINT_TO_INDEX.get(previousMint) === index) {
+    CARD_NFT_MINT_TO_INDEX.delete(previousMint);
+  }
+  card.status = status;
+  card.mint = mint;
+  if (mint) CARD_NFT_MINT_TO_INDEX.set(mint, index);
+  return true;
+}
+
 function applyLiveCardStatusCollection(collectionId) {
   const collection = COLLECTION_CONFIGS[collectionId];
   const snapshot = liveCardStatusSnapshot?.collections?.[collectionId];
@@ -12013,14 +12052,12 @@ function applyLiveCardStatusCollection(collectionId) {
     const card = CARDS[globalIndex];
     if (!card || !["in pack", "pulled", "redeemed"].includes(status)) continue;
 
-    const previousMint = String(card.mint || "").trim();
-    if (card.status !== status || previousMint !== mint) changed = true;
-    if (previousMint && previousMint !== mint && CARD_NFT_MINT_TO_INDEX.get(previousMint) === globalIndex) {
-      CARD_NFT_MINT_TO_INDEX.delete(previousMint);
-    }
-    card.status = status;
-    card.mint = mint;
-    if (mint) CARD_NFT_MINT_TO_INDEX.set(mint, globalIndex);
+    // Mi Note cards never return to a pack, and redeemed cards stay redeemed.
+    if (collectionId === "minote" && (
+      (status === "in pack" && card.status !== "in pack")
+      || (card.status === "redeemed" && status !== "redeemed")
+    )) continue;
+    if (updateCardStatus(globalIndex, status, mint)) changed = true;
   }
 
   if (changed) {
@@ -12789,6 +12826,17 @@ function getCardMatchesForMints(mints) {
   return matches;
 }
 
+// A wallet may have pulled or redeemed a card since the 12-hour snapshot.
+function applyMiNoteWalletStatus(index, status, mint) {
+  const card = CARDS[index];
+  if (card?.collection !== "minote" || !["pulled", "redeemed"].includes(status)) return;
+  if (card.status === "redeemed" && status === "pulled") return;
+  if (card.status === status && card.mint === mint) return;
+  updateCardStatus(index, status, mint);
+  COLLECTION_CONFIGS.minote.traitOccurrenceCountCache = null;
+  COLLECTION_CONFIGS.minote.traitSearchGroupsCache = null;
+}
+
 function getCardMatchesForReferences(references) {
   const matches = [];
   for (const reference of Array.isArray(references) ? references : []) {
@@ -12796,12 +12844,23 @@ function getCardMatchesForReferences(references) {
     const number = Number(reference?.[1]);
     const mint = String(reference?.[2] || "").trim();
     const index = CARD_NUMBER_TO_INDEX.get(`${collectionId}:${number}`);
-    if (Number.isInteger(index) && mint) matches.push({ index, mint });
+    if (!Number.isInteger(index) || !mint) continue;
+    if (collectionId === "minote") applyMiNoteWalletStatus(index, reference[3], mint);
+    matches.push({ index, mint });
   }
   return matches;
 }
 
 function getCardMatchForDasAsset(asset) {
+  if (asset?.burnt) return null;
+  const miNote = getMiNoteCardRecord(asset);
+  if (miNote) {
+    const [number, status, mint] = miNote;
+    const index = CARD_NUMBER_TO_INDEX.get(`minote:${number}`);
+    if (!Number.isInteger(index)) return null;
+    applyMiNoteWalletStatus(index, status, mint);
+    return { index, mint };
+  }
   const mint = String(asset?.id || "").trim();
   if (!mint) return null;
   const knownIndex = CARD_NFT_MINT_TO_INDEX.get(mint);
@@ -24492,8 +24551,18 @@ function drawBinderIntroNoteSurface(ctx) {
     focusBottomY = collectionLinksY + 30 * 0.48;
   });
 
+  const miNote = COLLECTION_CONFIGS.minote;
+  linkBounds.push(drawBinderIntroLinkedLine(ctx, {
+    prefix: "",
+    linkText: miNote.introLabel,
+    y: collectionLinksY + 54,
+    centerX: width / 2,
+    maxWidth: width * 0.45,
+    fontSize: 30,
+    fontStack, textFillStyle, linkFillStyle, url: miNote.path,
+  }));
   const limitedCollection = COLLECTION_CONFIGS.limited;
-  const limitedLinkY = collectionLinksY + 64;
+  const limitedLinkY = collectionLinksY + 112;
   const limitedLinkBounds = drawBinderIntroLinkedLine(ctx, {
     prefix: "",
     linkText: "+",
@@ -26601,7 +26670,7 @@ function getValidTraitSortCategory(category) {
     return isMixedCollectionGallery() ? COLLECTION_SORT_VALUE : "all";
   }
   if (category === WALLET_TRADE_FILTER_VALUE) return WALLET_TRADE_FILTER_VALUE;
-  if (category === LISTED_SORT_VALUE) return LISTED_SORT_VALUE;
+  if (category === LISTED_SORT_VALUE) return getValidGallerySortCategory(category);
   const matched = getTraitDisplayCategoryOptions()
     .find((option) => normalizeTraitValue(option.category) === normalizeTraitValue(category));
   if (matched) return matched.category;

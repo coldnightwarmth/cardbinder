@@ -28,13 +28,14 @@ async function stat(filename) {
     return { size: Number(execFileSync("git", ["cat-file", "-s", `HEAD:${relative}`], { cwd: ROOT, encoding: "utf8" })) };
   }
 }
-const APP_VERSION = "cardnft-517";
+const APP_VERSION = "cardnft-518";
 const STYLE_VERSION = "cardnft-171";
 const THREE_VERSION = "three-r165-min-1";
 
 const TRAIT_SPECS = [
   ["cardnft1", "cardnft-traits.js", "CARD_NFT_TRAIT_CATEGORIES", "CARD_NFT_TRAITS"],
   ["cardnft2", "cardnft2-traits.js", "CARD_NFT_2_TRAIT_CATEGORIES", "CARD_NFT_2_TRAITS"],
+  ["minote", "minote-traits.js", "MINOTE_TRAIT_CATEGORIES", "MINOTE_TRAITS"],
   ["poncho", "poncho-traits.js", "PONCHO_TRAIT_CATEGORIES", "PONCHO_TRAITS"],
   ["limited", "limited-traits.js", "LIMITED_TRAIT_CATEGORIES", "LIMITED_TRAITS"],
   ["cloudcastle", "cloudcastle-traits.js", "CLOUDCASTLE_TRAIT_CATEGORIES", "CLOUDCASTLE_TRAITS"],
@@ -286,7 +287,7 @@ assert(
     && liveDataWorker.includes('"getAssetsByGroup"')
     && liveDataWorker.includes("buildClearStatusCards")
     && liveDataWorker.includes("cardRefs: dasHoldings.cardRefs")
-    && liveDataWorker.includes('["cardnft2", "poncho", "clear"]')
+    && liveDataWorker.includes('["cardnft2", "poncho", "clear", "minote"]')
     && liveDataWorker.includes("refreshLiveCardStatuses")
     && liveDataWorker.includes("LIVE_STATUS_REFRESH_MS = 12 * 60 * 60 * 1000")
     && walletWorkerConfig.includes('"17 */12 * * *"')
@@ -526,7 +527,8 @@ assert(
     && TENSOR_LISTED_CARD_IDS.size > 0
     && TENSOR_LISTED_CARD_MINTS instanceof Map
     && TENSOR_LISTED_CARD_MINTS.size === TENSOR_LISTED_CARD_IDS.size
-    && Object.keys(TENSOR_LISTING_SUMMARIES).length === 18
+    && Object.keys(TENSOR_LISTING_SUMMARIES).length >= 18
+    && app.includes("hasListingSnapshot(collection.id)")
     && app.includes('from "./marketplace-status.js?v=marketplace-status-7"')
     && app.includes("card.listed = TENSOR_LISTED_CARD_IDS.has(card.stableId)")
     && app.includes("card.listedMint = TENSOR_LISTED_CARD_MINTS.get(card.stableId)")
@@ -578,11 +580,11 @@ assert(
 );
 assert(
   app.includes("ensureCollectionTraits")
-    && app.includes("browser-traits-catalog.js?v=browser-traits-13"),
+    && app.includes("browser-traits-catalog.js?v=browser-traits-14"),
   "app does not lazy-load packed browser traits",
 );
 assert(
-  app.includes('./showroom.js?v=showroom-controls-44'),
+  app.includes('./showroom.js?v=showroom-controls-45'),
   "showroom runtime cache key is stale",
 );
 assert(
@@ -1283,6 +1285,11 @@ await verifyPage({
   dataFile: "poncho-data.js?v=poncho-4",
 });
 await verifyPage({
+  pagePath: "minote/index.html",
+  prefix: "../",
+  dataFile: "minote-data.js?v=minote-1",
+});
+await verifyPage({
   pagePath: "clear/index.html",
   prefix: "../",
   dataFile: "clear-data.js?v=clear-8",
@@ -1297,7 +1304,7 @@ for (const collection of COMMUNITY_COLLECTIONS) {
 
 console.log(
   `Verified optimized browser runtime: ${TRAIT_SPECS.length} packed trait sets and `
-  + `${COMMUNITY_COLLECTIONS.length + 4} binder routes.`,
+  + `${COMMUNITY_COLLECTIONS.length + 5} binder routes.`,
 );
 
 async function verifyPage({ pagePath, prefix, dataFile }) {
@@ -1311,7 +1318,7 @@ async function verifyPage({ pagePath, prefix, dataFile }) {
     `${prefix}wallet-auth.js?v=wallet-auth-8`,
     `${prefix}swag-pack-stickers.js?v=swag-pack-transparent-1`,
     `${prefix}vendor/three.module.min.js?v=${THREE_VERSION}`,
-    `${prefix}browser-traits-catalog.js?v=browser-traits-13`,
+    `${prefix}browser-traits-catalog.js?v=browser-traits-14`,
     `${prefix}${dataFile}`,
     'id="binderTableViewButton"',
     'id="walletConnectButton"',

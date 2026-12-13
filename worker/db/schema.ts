@@ -37,7 +37,7 @@ export interface BinderProfileRow {
 }
 
 export interface LiveCardStatusSnapshotRow {
-  collection_id: "cardnft2" | "poncho" | "clear";
+  collection_id: "cardnft2" | "poncho" | "clear" | "minote";
   snapshot_json: string;
   refreshed_at: number;
 }

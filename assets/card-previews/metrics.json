@@ -14,6 +14,7 @@
     "jpegs": 25,
     "kardmane": 31,
     "limited": 8,
+    "minote": 1430,
     "mtgnft": 2222,
     "nolegs": 268,
     "playcards": 32,
@@ -22,9 +23,9 @@
     "sweetcurse": 286,
     "winloop": 13
   },
-  "generated": 24408,
-  "sourceBytes": 2850459672,
-  "previewBytes": 791172786,
+  "generated": 25838,
+  "sourceBytes": 3025915266,
+  "previewBytes": 826938100,
   "missing": [],
   "skipped": [
     {

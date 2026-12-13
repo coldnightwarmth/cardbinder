@@ -10,6 +10,7 @@ const COLLECTIONS = [
   ["godsofdestiny", "godsofdestiny-traits.js", "GODSOFDESTINY_TRAIT_CATEGORIES", "GODSOFDESTINY_TRAITS"],
   ["cardnft1", "cardnft-traits.js", "CARD_NFT_TRAIT_CATEGORIES", "CARD_NFT_TRAITS"],
   ["cardnft2", "cardnft2-traits.js", "CARD_NFT_2_TRAIT_CATEGORIES", "CARD_NFT_2_TRAITS"],
+  ["minote", "minote-traits.js", "MINOTE_TRAIT_CATEGORIES", "MINOTE_TRAITS"],
   ["poncho", "poncho-traits.js", "PONCHO_TRAIT_CATEGORIES", "PONCHO_TRAITS"],
   ["limited", "limited-traits.js", "LIMITED_TRAIT_CATEGORIES", "LIMITED_TRAITS"],
   ["cloudcastle", "cloudcastle-traits.js", "CLOUDCASTLE_TRAIT_CATEGORIES", "CLOUDCASTLE_TRAITS"],

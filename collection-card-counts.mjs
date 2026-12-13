@@ -12,6 +12,7 @@ export const COLLECTION_CARD_COUNTS = {
   "jpegs": 25,
   "kardmane": 31,
   "limited": 8,
+  "minote": 1430,
   "mtgnft": 2222,
   "nolegs": 268,
   "playcards": 32,

@@ -51,3 +51,18 @@ decoded RGBA equality and every geometry/animation buffer before writing. The
 GLB retains its materials, UVs, normals, skeletons, skin weights, and all animation
 clips. The build is idempotent; it skips an already optimized GLB. The Three.js
 loader supports `EXT_texture_webp`; other image assets already require WebP.
+
+## Mi Note Cards
+
+The binder at `/minote/` displays all 1,430 numbered fronts from [Mons Shop](https://mons.shop/mi_note_cards).
+The [Tensor collection](https://www.tensor.trade/trade/22af56d5-8cba-498c-8624-f42dd7677126)
+also includes pack records. Only card and card receipt mints from this Solana
+collection can match a front. The shared parser is in `minote-collection.mjs`.
+
+To rebuild the static fallback, set `HELIUS_RPC_URL` and run
+`node scripts/card-previews/sync-minote.mjs` from the repository root.
+Set `MINOTE_CACHE` to a directory outside the checkout to reuse downloaded
+fronts and JSON on retries. Rebuild the packed traits with
+`node scripts/build-browser-traits.mjs` and regenerate both Worker catalogs.
+Use the preview pipeline above after committing any new fronts. Normal pulls and
+redemptions are picked up by the wallet API without rebuilding these files.

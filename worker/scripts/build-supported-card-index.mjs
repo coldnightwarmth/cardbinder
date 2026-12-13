@@ -25,6 +25,7 @@ const collections = [
   ["igorsquest", "igorsquest-data.js", "IGORSQUEST_CARDS"],
   ["clear", "clear-data.js", "CLEAR_CARDS"],
   ["reflection2", "reflection2-data.js", "REFLECTION2_CARDS"],
+  ["minote", "minote-data.js", "MINOTE_CARDS"],
 ];
 
 const mintToCard = new Map();

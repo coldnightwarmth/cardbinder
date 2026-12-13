@@ -1,4 +1,4 @@
-import { CARD_PREVIEW_MANIFESTS, CARD_PREVIEW_WIDTH } from './card-preview-index.mjs';
+import { CARD_PREVIEW_MANIFESTS, CARD_PREVIEW_WIDTH } from './card-preview-index.mjs?v=2';
 
 async function requestManifest(url) {
   const controller = new AbortController();

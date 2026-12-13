@@ -4,9 +4,12 @@ This Cloudflare Worker provides server-verified Sign In With Solana, host-only
 cookie sessions, public binder profiles, and owner-only binder customization
 storage, including public per-card trade availability metadata. The Worker also
 serves uncached live wallet holdings and maintains authoritative pack/redemption
-status snapshots for Card NFT 2, Poncho Drifella, and Clear Cards every 12 hours.
+status snapshots for Card NFT 2, Poncho Drifella, Clear Cards and Mi Note Cards every 12 hours.
 Wallet responses also include compact collection/card references for assets such
 as Clear Cards whose on-chain mint is assigned only after a pack is opened.
+Mi Note references include the current status as a fourth field so new pulls and
+redemptions appear immediately in wallets. Pack mints and pack receipts never
+count as cards. The numbered front and stable ID stay the same on redemption.
 
 ## Local development
 

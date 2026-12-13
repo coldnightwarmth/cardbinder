@@ -1,4 +1,4 @@
-import {normalizeLook} from './drifmaker-bookmarks.mjs?v=20';
+import {normalizeLook} from './drifmaker-bookmarks.mjs?v=21';
 import {CATEGORIES,BODY_STYLES,BODY_COLORS,PORTRAIT_BACKGROUNDS,characterCategories,CHARACTERS} from './drifmaker-config.mjs?v=23';
 import {PORTRAIT_POSES} from './drifmaker-poses.mjs?v=5';
 import {PORTRAIT_OVERLAYS} from './drifmaker-portrait-art.mjs?v=3';

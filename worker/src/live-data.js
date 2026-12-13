@@ -1,4 +1,9 @@
 import {
+  MINOTE_COLLECTION_MINT,
+  buildMiNoteStatusCards,
+  getMiNoteCardRecord,
+} from "../../minote-collection.mjs";
+import {
   SUPPORTED_CARD_MINT_INDEX,
   SUPPORTED_CARD_REFERENCE_INDEX,
   SUPPORTED_CARD_COLLECTION_RANGES,
@@ -8,7 +13,7 @@ import {
 const LIVE_STATUS_REFRESH_MS = 12 * 60 * 60 * 1000;
 const UPSTREAM_TIMEOUT_MS = 25_000;
 const WALLET_ASSET_PAGE_LIMIT = 1000;
-const WALLET_ASSET_MAX = 25_000;
+const WALLET_ASSET_MAX = 30_000;
 const CARD_NFT_2_CARD_COUNT = 11_133;
 const CARD_NFT_2_EXCLUDED_NUMBERS = new Set([10_022]);
 const PONCHO_CARD_COUNT = 207;
@@ -17,7 +22,7 @@ const PONCHO_COLLECTION_MINT = "JCTP3kK3xGtWs5mDHxJBuRro38HftaiCDdKsfkXuK2gH";
 const CLEAR_CARD_COUNT = 192;
 const CLEAR_CARD_COLLECTION_MINT = "3fYe95cviaHzka38Q82q64JLhhddKQm37Jt4dQSxPKxz";
 const SWAG_PACK_COLLECTION_MINT = "C22esis7kQMbX9JGWsMaKvsh1X5GeBmHPju28jiKDyAP";
-const LIVE_STATUS_COLLECTION_IDS = Object.freeze(["cardnft2", "poncho", "clear"]);
+const LIVE_STATUS_COLLECTION_IDS = Object.freeze(["cardnft2", "poncho", "clear", "minote"]);
 const SOLANA_TOKEN_PROGRAM_IDS = Object.freeze([
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
@@ -59,17 +64,18 @@ const PONCHO_COLLECTION_QUERY = `
 export async function readLiveCardStatuses(env) {
   let collections = await readStoredCardStatuses(env);
   const now = Date.now();
-  const storedCollectionIds = new Set(collections.map((entry) => entry.collectionId));
-  const missingSnapshot = LIVE_STATUS_COLLECTION_IDS.some((collectionId) => (
-    !storedCollectionIds.has(collectionId)
-  ));
-  const staleSnapshot = collections.some((entry) => (
-    now - Number(entry.refreshedAt || 0) >= LIVE_STATUS_REFRESH_MS
-  ));
-
-  if (missingSnapshot || staleSnapshot) {
-    await refreshLiveCardStatuses(env);
-    collections = await readStoredCardStatuses(env);
+  const fresh = new Set(collections.filter(item => now - item.refreshedAt < LIVE_STATUS_REFRESH_MS)
+    .map(item => item.collectionId));
+  const stale = LIVE_STATUS_COLLECTION_IDS.filter(id => !fresh.has(id));
+  if (stale.length) {
+    // A failing upstream must not force a new DAS scan of unrelated collections
+    // on every page load, or prevent the last successful snapshots being served.
+    try {
+      await refreshLiveCardStatuses(env, stale);
+      collections = await readStoredCardStatuses(env);
+    } catch (error) {
+      if (!collections.length) throw error;
+    }
   }
 
   return {
@@ -80,12 +86,13 @@ export async function readLiveCardStatuses(env) {
   };
 }
 
-export async function refreshLiveCardStatuses(env) {
+export async function refreshLiveCardStatuses(env, requested = LIVE_STATUS_COLLECTION_IDS) {
   const jobs = [
     ["cardnft2", () => fetchCardNft2StatusSnapshot(env)],
     ["poncho", () => fetchPonchoStatusSnapshot(env)],
     ["clear", () => fetchClearStatusSnapshot(env)],
-  ];
+    ["minote", () => fetchMiNoteStatusSnapshot(env)],
+  ].filter(([id]) => requested.includes(id));
   const results = await Promise.allSettled(jobs.map(([, job]) => job()));
   const refreshedAt = Date.now();
   const successful = [];
@@ -308,6 +315,20 @@ async function fetchClearStatusSnapshot(env) {
   return buildClearStatusCards(assets);
 }
 
+export async function fetchMiNoteStatusSnapshot(env) {
+  const assets = await fetchDasCollectionAssets(MINOTE_COLLECTION_MINT, env);
+  return validateMiNoteSnapshot(buildMiNoteStatusCards(assets));
+}
+
+export function validateMiNoteSnapshot(cards) {
+  // At launch 944 distinct cards were already out of packs. Never replace the
+  // last good snapshot with a single, truncated page of cards and pack mints.
+  if (cards.filter(([, status]) => status !== "in pack").length < 944) {
+    throw new Error("Mi Note DAS lookup returned an incomplete collection");
+  }
+  return cards;
+}
+
 async function fetchDasCollectionAssets(collectionMint, env) {
   const assets = [];
   const seenAssetIds = new Set();
@@ -320,7 +341,8 @@ async function fetchDasCollectionAssets(collectionMint, env) {
       page,
       limit: WALLET_ASSET_PAGE_LIMIT,
     });
-    const items = Array.isArray(result?.items) ? result.items : [];
+    if (!Array.isArray(result?.items)) throw new Error("DAS collection is missing items");
+    const items = result.items;
     let newAssetCount = 0;
     for (const asset of items) {
       const assetId = cleanText(asset?.id);
@@ -331,12 +353,8 @@ async function fetchDasCollectionAssets(collectionMint, env) {
       }
       assets.push(asset);
     }
-    if (
-      items.length < WALLET_ASSET_PAGE_LIMIT
-      || (items.length > 0 && newAssetCount === 0)
-    ) {
-      break;
-    }
+    if (items.length > 0 && newAssetCount === 0) throw new Error("DAS collection pagination stalled");
+    if (items.length < WALLET_ASSET_PAGE_LIMIT) break;
     page += 1;
   }
   return assets;
@@ -365,6 +383,7 @@ async function fetchWalletDasHoldings(address, env) {
     const items = Array.isArray(result?.items) ? result.items : [];
     let newAssetCount = 0;
     for (const asset of items) {
+      if (asset?.burnt) continue;
       const mint = cleanText(asset?.id);
       if (mint && seenAssetIds.has(mint)) continue;
       if (mint) {
@@ -572,6 +591,9 @@ export function buildClearStatusCards(assets) {
 }
 
 function getWalletCardReference(asset, collectionMints) {
+  const miNote = getMiNoteCardRecord(asset);
+  if (miNote) return ["minote", miNote[0], miNote[2], miNote[1]];
+
   const clearRecord = getClearCardRecord(asset, {
     requiredCollectionMint: collectionMints.clearCollectionMint,
   });

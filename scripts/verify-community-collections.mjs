@@ -583,7 +583,7 @@ for (const collection of collections) {
     `aria-label="3D ${collection.label} binder"`,
     `../app.js?v=${expectedAppVersion}`,
     "../vendor/three.module.min.js?v=three-r165-min-1",
-    "../browser-traits-catalog.js?v=browser-traits-13",
+    "../browser-traits-catalog.js?v=browser-traits-14",
     "../styles.css?v=cardnft-171",
     'id="binderTradeModeButton"',
   ]) {

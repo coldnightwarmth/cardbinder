@@ -40,6 +40,8 @@ export const CARD_PREVIEW_MANIFESTS = {
   "assets/kardmane/cards/0000/": "assets/card-previews/manifests/2d55e267619e216e19b6.json",
   "assets/limited/animated-sprites/0000/": "assets/card-previews/manifests/7d6b25760e9693c9aae6.json",
   "assets/limited/cards/0000/": "assets/card-previews/manifests/94eef8c26ddf02e21bf3.json",
+  "assets/minote/cards/0000/": "assets/card-previews/manifests/a448df85fdf95e8edada.json",
+  "assets/minote/cards/1000/": "assets/card-previews/manifests/23e5b5a9b2dc80e899be.json",
   "assets/mtgnft/cards/0000/": "assets/card-previews/manifests/e70a455b4b6273c36df5.json",
   "assets/mtgnft/cards/1000/": "assets/card-previews/manifests/d26919ebae0386c15a1e.json",
   "assets/mtgnft/cards/2000/": "assets/card-previews/manifests/4f06f4a6d0939c5dcdbe.json",
