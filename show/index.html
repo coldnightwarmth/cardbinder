@@ -3,7 +3,8 @@
   <head>
     <script src="/scene-transition.js?v=1"></script>
     <base href="/">
-    <link rel="stylesheet" href="/showroom.css?v=controls-10">
+    <link rel="preload" as="image" href="./assets/ui/table-wood-seamless.png" crossorigin>
+    <link rel="stylesheet" href="/showroom.css?v=controls-11">
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <title>card show</title>
@@ -119,13 +120,22 @@
         }
       }
     </script>
-    <link rel="modulepreload" href="./app.js?v=cardnft-518">
+    <link rel="modulepreload" href="./app.js?v=cardnft-530">
+    <link rel="modulepreload" href="./showroom.js?v=showroom-controls-47">
+    <link rel="modulepreload" href="./showroom-hand.js?v=10">
+    <link rel="modulepreload" href="./showroom-cache.mjs">
+    <link rel="modulepreload" href="./showroom-resource-cache.mjs?v=2">
+    <link rel="modulepreload" href="./binder-surfaces.mjs?v=6">
     <link rel="modulepreload" href="./wallet-auth.js?v=wallet-auth-8">
     <link rel="modulepreload" href="./swag-pack-stickers.js?v=swag-pack-transparent-1">
     <link rel="modulepreload" href="./vendor/three.module.min.js?v=three-r165-min-1">
     <link rel="modulepreload" href="./browser-traits-catalog.js?v=browser-traits-14">
   </head>
   <body class="showroom showroom-walking">
+    <div id="showroomLoader" role="status">
+      <span aria-hidden="true"><i></i><i></i><i></i></span>
+      Loading showroom
+    </div>
     <main class="table" id="table">
       <section class="card-rig" id="cardRig" aria-label="3D Card NFT viewer">
         <canvas id="cardCanvas" aria-label="Rotatable Card NFT"></canvas>
@@ -551,6 +561,6 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.55 5.16 5.7.83-4.12 4.02.97 5.68L12 16.6l-5.1 2.69.97-5.68-4.12-4.02 5.7-.83L12 3.6Z"></path></svg>
     </button>
 
-    <script type="module" src="./app.js?v=cardnft-518"></script>
+    <script type="module" src="./app.js?v=cardnft-530"></script>
   </body>
 </html>

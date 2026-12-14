@@ -203,17 +203,10 @@ export function createShowroomPortal({ renderer, scene, camera, canWalkOutside, 
     get crossingZone(){return Math.abs(camera.position.x)<3 && Math.abs(inside?camera.position.z:camera.position.z-portalZ)<3;},
     suspend(){},invalidate(){},
     async prepare(){
+      // Preparation runs after entry. Never move the visitor's camera or
+      // change which side of the portal they're on to warm a shader.
       await Promise.all([renderer.compileAsync(room,roomCamera),renderer.compileAsync(scene,exteriorCamera),
         renderer.compileAsync(maskScene,camera),renderer.compileAsync(backgroundScene,backgroundCamera)]);
-      // Exercise both complete passes while initializing, including first GPU
-      // uploads and the reverse view, rather than on the first crossing.
-      const position=camera.position.clone(),rotation=camera.quaternion.clone();
-      try {
-        camera.position.set(0,1.65,portalZ+2);camera.rotation.set(0,0,0);render();
-        inside=true;camera.position.set(0,1.65,-2);camera.rotation.set(0,Math.PI,0);render();
-      } finally {
-        inside=false;camera.position.copy(position);camera.quaternion.copy(rotation);render();
-      }
     },
   };
 }

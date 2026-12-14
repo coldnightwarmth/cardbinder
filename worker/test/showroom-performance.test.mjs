@@ -30,7 +30,7 @@ test('frozen showroom descendants retain their local pose throughout pickup and 
   scene.add(group);
   const model = new THREE.Group();
   model.scale.setScalar(.13);
-  const cover = new THREE.Mesh(new THREE.PlaneGeometry(5, 7));
+  const cover = new THREE.Mesh(new THREE.PlaneGeometry(5, 7), new THREE.MeshPhysicalMaterial());
   cover.position.set(.24, .06, .57);
   cover.rotation.y = .4;
   model.add(cover);
@@ -61,7 +61,13 @@ test('frozen showroom descendants retain their local pose throughout pickup and 
     assert.equal(object.matrixWorldAutoUpdate, true);
     localMatrices.push([object, object.matrix.clone()]);
   });
-  const item = { group, home, rotation };
+  const shade = {
+    restScale: 0.72,
+    materials: [{ material: cover.material, originalColor: cover.material.color.clone(),
+      originalEmissive: cover.material.emissive.clone() }],
+  };
+  model.userData.showroomCoverShade = shade;
+  const item = { group, model, home, rotation };
   const pickup = context.tween(item);
   frames.shift()(275);
   scene.updateMatrixWorld();
@@ -78,12 +84,19 @@ test('frozen showroom descendants retain their local pose throughout pickup and 
   ), 'cover follows the frozen parent matrix at the pickup endpoint');
   assertVector(group.position, destination, 'pickup endpoint');
   assert.ok(group.quaternion.angleTo(camera.quaternion) < 1e-7);
+  assert.equal(shade.scale, 1);
+  const alignment = context.tween(item, false, destination.clone().addScalar(0.01), 180);
+  frames.shift()(45);
+  assert.equal(cover.material.color.r, 1, 'an alignment correction keeps the held lighting');
+  frames.shift()(180);
+  await alignment;
   const returning = context.tween(item, true);
   frames.shift()(550);
   await returning;
   assertVector(group.position, home, 'return endpoint');
   assert.ok(group.quaternion.angleTo(rotation) < 1e-7);
-  assert.equal(renders, 2, 'each exact endpoint is painted');
+  assert.equal(cover.material.color.r, shade.restScale);
+  assert.equal(renders, 3, 'each exact endpoint is painted');
   for (const [object, matrix] of localMatrices) assert.deepEqual(object.matrix.elements, matrix.elements);
 });
 

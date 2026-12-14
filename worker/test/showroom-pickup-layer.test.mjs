@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../../vendor/three.module.min.js';
-import { createShowroomPickupLayer } from '../../showroom-pickup-layer.mjs';
+import { createShowroomPickupLayer, createPickupView } from '../../showroom-pickup-layer.mjs';
 import { createSceneIndex } from '../../showroom-scene-index.mjs';
 
 function setup() {
@@ -71,4 +71,54 @@ test('hidden proxies stay hidden and cleanup restores render state after an over
   end();
   assert.equal(binder.parent,scene);
   const again=layer.begin(binder);again();
+});
+
+test('pickup and return blend during travel and match the viewer before the binder stops',()=>{
+  const {binder,cover,camera} = setup();
+  camera.fov=68;camera.aspect=1.6;camera.lookAt(binder.position);
+  camera.updateProjectionMatrix();
+  cover.name='showroom-front-cover';
+  cover.material=new THREE.MeshPhysicalMaterial({specularIntensity:.39});
+  const shade=binder.userData.showroomCoverShade={
+    restScale:.72, materials:[{material:cover.material,originalColor:new THREE.Color(0x292521),originalEmissive:new THREE.Color(0)}],
+  };
+  cover.userData.binder=binder;
+  const scene=new THREE.Scene(),style={};
+  scene.environment=new THREE.Texture();
+  scene.environmentIntensity=.4;
+  scene.add(new THREE.HemisphereLight());
+  let frame,finished=false;
+  const renderer={domElement:{style},render(root,view){
+    root.updateMatrixWorld(true);view.updateMatrixWorld();
+    const copy=root.children.find(child=>child.isMesh);
+    const position=copy.getWorldPosition(new THREE.Vector3()).project(view);
+    const original=cover.getWorldPosition(new THREE.Vector3()).project(camera);
+    assert.ok(Math.hypot(position.x-original.x,position.y-original.y)<1e-9);
+    assert.equal(root.environment,scene.environment);
+    assert.equal(root.environmentIntensity,scene.environmentIntensity);
+    frame={copy,fov:view.fov};
+  }};
+  const view=createPickupView(THREE,binder,camera,{scene,renderer,fov:34,finish(){finished=true;}});
+  const at=progress=>{
+    shade.scale=THREE.MathUtils.lerp(shade.restScale,1,progress);
+    const opaque=view.render();
+    assert.equal(opaque,Number(style.opacity)===1);
+    return Number(style.opacity);
+  };
+  assert.equal(at(0),0);
+  const halfway=at(.5);
+  assert.ok(halfway>0 && halfway<1);
+  assert.equal(frame.fov,camera.fov);
+  assert.equal(at(.8),1);
+  assert.equal(at(1),1);
+  assert.equal(frame.fov,34);
+  assert.equal(frame.copy.geometry,cover.geometry);
+  assert.equal(frame.copy.material.specularIntensity,1);
+  assert.equal(cover.material.specularIntensity,.39);
+  let disposed=false;
+  frame.copy.material.addEventListener('dispose',()=>{disposed=true;});
+  assert.equal(at(.5),halfway);
+  assert.equal(at(0),0);
+  view.finish();
+  assert.ok(disposed && finished);
 });

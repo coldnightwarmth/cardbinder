@@ -28,7 +28,7 @@ async function stat(filename) {
     return { size: Number(execFileSync("git", ["cat-file", "-s", `HEAD:${relative}`], { cwd: ROOT, encoding: "utf8" })) };
   }
 }
-const APP_VERSION = "cardnft-518";
+const APP_VERSION = "cardnft-530";
 const STYLE_VERSION = "cardnft-171";
 const THREE_VERSION = "three-r165-min-1";
 
@@ -114,6 +114,7 @@ assertJsonEqual(
 );
 
 const app = await readFile(path.join(ROOT, "app.js"), "utf8");
+const binderSurfaces = await readFile(path.join(ROOT, "binder-surfaces.mjs"), "utf8");
 const styles = await readFile(path.join(ROOT, "styles.css"), "utf8");
 const walletAuth = await readFile(path.join(ROOT, "wallet-auth.js"), "utf8");
 const walletRouteShell = await readFile(path.join(ROOT, "404.html"), "utf8");
@@ -431,7 +432,7 @@ assert(
     && app.includes("function createBinderWalletBackCoverArtwork(")
     && app.includes("function drawBinderCustomInsideText(")
     && app.includes("function getBinderCoverColorPalette(")
-    && app.includes("function createBinderCustomCoverTexture(")
+    && app.includes("palette.custom ? grain.light : grain.dark")
     && app.includes("function handleBinderBaseColorInput()")
     && app.includes("function handleBinderCoverTextColorInput()")
     && app.includes("function handleBinderCoverArtworkRotation(")
@@ -485,7 +486,7 @@ assert(
     && app.includes("resetBinderCoverUndoHistory();")
     && app.includes("function createBinderCoverSurfaceTexture(")
     && app.includes("function renderWalletBinderInsideStickers(")
-    && app.includes("material.userData.binderColorFaithful = colorFaithful")
+    && app.includes("emissiveMap: colorFaithful ? map : null")
     && walletWorker.includes("authorizeBinderCoverStickers")
     && walletWorker.includes('"sticker_not_owned"')
     && liveDataWorker.includes("SWAG_PACK_COLLECTION_MINT")
@@ -584,7 +585,7 @@ assert(
   "app does not lazy-load packed browser traits",
 );
 assert(
-  app.includes('./showroom.js?v=showroom-controls-45'),
+  app.includes('./showroom.js?v=showroom-controls-47'),
   "showroom runtime cache key is stale",
 );
 assert(
@@ -1201,7 +1202,9 @@ assert(
     && app.includes("setBinderTableView(restoreTableView, { immediate: true, updateControls: false })")
     && app.includes("function updateBinderTableViewAnimation(")
     && app.includes("function applyBinderTableViewProgress()")
-    && app.includes("function applyBinderTableCoverVisibility(")
+    && app.includes("binderTableShadows = createBinderTableShadows(surface)")
+    && app.includes("binderTableShadows.update(direction, progress)")
+    && app.includes("specularIntensityMap: grain.normal")
     && app.includes("const BINDER_TO_TABLE_WHEEL_THRESHOLD = INDIVIDUAL_TO_BINDER_WHEEL_THRESHOLD")
     && app.includes("function addBinderTableWheelOutDistance(")
     && app.includes("setBinderTableView(true);")
@@ -1240,14 +1243,15 @@ assert(
     && app.includes("cardnft1-logo-cover.webp?v=cardnft1-cover-1")
     && app.includes("poncho-drifella-cover.webp?v=poncho-cover-1")
     && app.includes("const BINDER_COVER_THICKNESS = 0.09")
-    && app.includes("const BINDER_TABLE_RING_DEPTH_SCALE = 0.68")
-    && app.includes("const BINDER_RING_VISIBLE_ARC = Math.PI")
-    && app.includes("new THREE.MeshStandardMaterial({")
-    && app.includes("BINDER_RING_VISIBLE_ARC,")
-    && app.includes("const ringOpacity = hardwareOpacity * hardwareOpacity")
+    && app.includes('from "./binder-surfaces.mjs?v=6"')
+    && app.includes("createBinderHardware(BINDER_RING_YS,")
+    && app.includes("ringYs: BINDER_RING_YS")
+    && binderSurfaces.includes("shape.holes.push(hole)")
+    && binderSurfaces.includes("new THREE.TubeGeometry(")
+    && app.includes("hardware.steel.opacity = hardwareOpacity * hardwareOpacity")
+    && app.includes("normalMap: grain.normal")
     && app.includes("if (isBinderTableViewActive()) return focusBinderIntroNote();")
     && app.includes("const BINDER_GAP_REVEAL_STACK_GAP = BINDER_VISIBLE_STACK_GAP")
-    && app.includes("const tableSeamZ = binderShellState.coverZ")
     && app.includes("binderActivePlacementRoot.add(binderRoot)")
     && app.includes("const tableViewActive = updateBinderTableViewAnimation(now)"),
   "app does not include the shared curved-spine binder closure and table-view runtime",

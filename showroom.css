@@ -1,4 +1,32 @@
+/* The entrance animation also sits above the curtain on wallet arrivals. */
+html.scene-arriving:has(#showroomLoader)::after,
+html:has(#showroomLoader) .scene-transition-curtain { display:none; }
+#showroomLoader {
+  position:fixed; inset:0; z-index:2147483647; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:18px;
+  background:#141619; color:#c5c5c2; font:400 13px/1.4 system-ui,sans-serif;
+  letter-spacing:.025em; transition:opacity 320ms ease;
+}
+#showroomLoader.is-ready { opacity:0; pointer-events:none; }
+#showroomLoader a { color:inherit; text-decoration:underline; }
+#showroomLoader span { position:relative; width:26px; height:35px; }
+#showroomLoader i {
+  position:absolute; inset:0; background:#1e2023; border:1px solid #ccc8bb; border-radius:4px;
+  transform-origin:center 110%; transform:rotate(var(--angle,0deg));
+  animation:showroom-deal 1.65s ease-in-out infinite;
+}
+#showroomLoader i:first-child { --angle:-22deg; opacity:.5; }
+#showroomLoader i:nth-child(2) { --angle:22deg; opacity:.72; }
+@keyframes showroom-deal {
+  0%,100% { transform:rotate(calc(var(--angle,0deg) * .52)); }
+  50% { transform:translateY(-3px) rotate(var(--angle,0deg)); }
+}
+@media (prefers-reduced-motion:reduce) {
+  #showroomLoader i { animation:none; }
+  #showroomLoader { transition:none; }
+}
 #showroomCanvas { position:fixed; inset:0; width:100%; height:100%; z-index:0; touch-action:none; }
+#binderCanvas.showroom-flying { position:fixed; left:var(--app-left); top:var(--app-top); z-index:1; pointer-events:none; }
 body.showroom { background:#151718; }
 .showroom #table { background:transparent; }
 .showroom-walking #table, .showroom-walking .theme-switch { visibility:hidden; pointer-events:none; }

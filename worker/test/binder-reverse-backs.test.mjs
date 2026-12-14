@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import * as THREE from '../../vendor/three.module.min.js';
 
 const source = readFileSync(new URL('../../app.js', import.meta.url), 'utf8');
 
@@ -15,19 +16,16 @@ function section(start, end) {
 function opacityContext() {
   const binderCardMeshByPosition = new Map();
   const context = vm.createContext({
-    ACTIVE_COLLECTION_ID: "cardnft2", CARDS: [],
+    THREE, ACTIVE_COLLECTION_ID: "cardnft2", CARDS: [],
     BINDER_CARD_LOAD_FADE_MS: 280,
     BINDER_CARD_PLACEHOLDER_OPACITY: 0.24,
     binderCardMeshByPosition,
     clamp: (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value)),
-    easeInOutCubic: value => value < 0.5
-      ? 4 * value * value * value
-      : 1 - Math.pow(-2 * value + 2, 3) / 2,
     isShowroomCardHeld: () => false,
     getBinderUnloadedCardOpacity: pageOpacity => pageOpacity * 0.24,
   });
   vm.runInContext(section(
-    'function isBinderBackSourceReady(',
+    'function getBinderCardRenderedOpacity(',
     'function getBinderUnloadedCardOpacity(',
   ), context);
   return context;
@@ -104,16 +102,24 @@ test('ready reverse card backs fade away as loaded front artwork fades in', () =
   });
   const coveringCard = {
     userData: {
+      binderCard: true,
       cardIndex: 4,
       textureLoaded: true,
       textureLoadFailed: false,
       textureFadeComplete: false,
       textureFadeStartedAt: 100,
+      textureFadeStartOpacity: 0,
     },
   };
   context.binderCardMeshByPosition.set(2, coveringCard);
-  const midway = context.getBinderBackRevealOpacity(reverseBack, 1, 240);
-  assert.ok(midway > 0 && midway < 1);
-  coveringCard.userData.textureFadeComplete = true;
+  let previous = 0;
+  for (let now = 100; now <= 380; now += 14) {
+    const front = context.getBinderCardRenderedOpacity(coveringCard, 1, now);
+    const back = context.getBinderBackRevealOpacity(reverseBack, 1, now);
+    assert.equal(front + back, 1);
+    assert.ok(front >= previous && front - previous < 0.08);
+    previous = front;
+  }
+  assert.equal(coveringCard.userData.textureFadeComplete, true);
   assert.equal(context.getBinderBackRevealOpacity(reverseBack, 1, 400), 0);
 });

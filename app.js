@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createBinderHardware, createSleeveSurfaces } from "./binder-surfaces.mjs?v=6";
 import { getMiNoteCardRecord } from "./minote-collection.mjs";
 import { loadCardPreviewImage } from "./card-preview-loader.mjs?v=3";
 import { SUPPORTED_WALLET_CATALOG_VERSION } from "./supported-wallet-catalog.mjs?v=2";
@@ -712,6 +713,7 @@ const GALLERY_TRAIT_COLLECTION_QUERY_PARAM = "trait-collection";
 let showroomHand = null;
 const showroomDisplayGroups = new Set();
 let showroomBinderEntry = null;
+let showroomPickupActive = false;
 let WALLET_ROUTE_ADDRESS = getWalletAddressFromPathname(window.location.pathname);
 const localShowroom = IS_SHOWROOM && window.location.hostname === "localhost"
   && new URLSearchParams(window.location.search).has("multiplayerLocal");
@@ -808,13 +810,15 @@ const BINDER_STICKER_SIZES = Object.freeze({
   listed: Object.freeze([BINDER_CARD_WIDTH * 0.26, BINDER_CARD_WIDTH * 0.172]),
   trade: Object.freeze([BINDER_CARD_WIDTH * 0.225, BINDER_CARD_WIDTH * 0.225]),
 });
-const BINDER_POCKET_PAD = 0.12;
+// Reserve a reinforced inner margin without changing card size or book width.
+const BINDER_POCKET_PAD_X = 0.094;
+const BINDER_POCKET_PAD_Y = 0.12;
 const BINDER_GRID_GAP = 0.055;
-const BINDER_PAGE_INNER_MARGIN = 0.11;
-const BINDER_PAGE_OUTER_MARGIN = 0.165;
+const BINDER_PAGE_INNER_MARGIN = 0.36;
+const BINDER_PAGE_OUTER_MARGIN = 0.071;
 const BINDER_PAGE_VERTICAL_MARGIN = 0.22;
-const BINDER_CELL_WIDTH = BINDER_CARD_WIDTH + BINDER_POCKET_PAD * 2;
-const BINDER_CELL_HEIGHT = BINDER_CARD_HEIGHT + BINDER_POCKET_PAD * 2;
+const BINDER_CELL_WIDTH = BINDER_CARD_WIDTH + BINDER_POCKET_PAD_X * 2;
+const BINDER_CELL_HEIGHT = BINDER_CARD_HEIGHT + BINDER_POCKET_PAD_Y * 2;
 const BINDER_PAGE_WIDTH = BINDER_PAGE_INNER_MARGIN
   + BINDER_PAGE_OUTER_MARGIN
   + BINDER_COLUMNS * BINDER_CELL_WIDTH
@@ -822,18 +826,17 @@ const BINDER_PAGE_WIDTH = BINDER_PAGE_INNER_MARGIN
 const BINDER_PAGE_HEIGHT = BINDER_PAGE_VERTICAL_MARGIN * 2
   + BINDER_ROWS * BINDER_CELL_HEIGHT
   + (BINDER_ROWS - 1) * BINDER_GRID_GAP;
-const BINDER_CARD_LIFT = 0.035;
+const BINDER_HINGE_Z = -0.085;
+const BINDER_CARD_LIFT = 0.012;
 const BINDER_PAGE_STACK_GAP = 0.026;
-const BINDER_VISIBLE_STACK_GAP = 0.104;
-const BINDER_LEFT_STACK_Z = 0.026;
-const BINDER_RIGHT_STACK_Z = -0.026;
+const BINDER_VISIBLE_STACK_GAP = 0.032;
+const BINDER_LEFT_STACK_Z = 0.01;
+const BINDER_RIGHT_STACK_Z = -0.01;
 const BINDER_GAP_REVEAL_STACK_GAP = BINDER_VISIBLE_STACK_GAP;
-const BINDER_PAGE_COLUMN_BEND = 0.042;
-const BINDER_ACTIVE_PAGE_LIFT = 0.22;
-const BINDER_STACK_TRANSITION_START = 0.75;
-const BINDER_VISIBLE_STACK_DEPTH = 1;
-const BINDER_HIDDEN_STACK_DEPTH = 5;
-const BINDER_DEEP_PAGE_FADE_POWER = 1.35;
+const BINDER_PAGE_COLUMN_BEND = 0.036;
+const BINDER_RING_YS = [-BINDER_PAGE_HEIGHT * 0.32, 0, BINDER_PAGE_HEIGHT * 0.32];
+const BINDER_STACK_FADE_SPAN = 0.625;
+const BINDER_COVERED_PAGE_OPACITY = 0.14;
 const BINDER_COVER_OVERHANG = 0.14;
 const BINDER_COVER_VERTICAL_OVERHANG = 0.22;
 const BINDER_COVER_RADIUS = 0.15;
@@ -849,10 +852,10 @@ const BINDER_CLOSED_COVER_CENTER_Z = (
 );
 const BINDER_COVER_SPINE_SEGMENTS = 24;
 const BINDER_COVER_THICKNESS = 0.09;
-const BINDER_SPINE_SEAM_HEIGHT_RATIO = 0.9;
-const BINDER_RING_SCALE_X = 0.52;
-const BINDER_RING_VISIBLE_ARC = Math.PI;
-const BINDER_TABLE_RING_DEPTH_SCALE = 0.68;
+const BINDER_COVER_ARTWORK_OFFSET = BINDER_COVER_THICKNESS / 2 + 0.014;
+const BINDER_VIEW_FOV = 34;
+const BINDER_CAMERA_Y = 0.24;
+const BINDER_ROOT_Y = 0.84;
 const BINDER_CLOSURE_BASE_ALPHA = 0.115;
 const BINDER_CLOSURE_SETTLE_EPSILON = 0.0015;
 const BINDER_CLOSING_COVER_RENDER_ORDER = 1400;
@@ -936,16 +939,8 @@ const BINDER_TABLE_ACCESSORY_SHADOW_OPACITY = 0.11;
 const BINDER_TABLE_Y = 0.62;
 const BINDER_TABLE_Z = -1.45;
 const BINDER_COVER_BASE_COLOR = new THREE.Color(0x11100d);
-const BINDER_COVER_TABLE_COLOR = new THREE.Color(0x716958);
 const BINDER_COVER_BASE_EMISSIVE = new THREE.Color(0x040302);
-const BINDER_COVER_TABLE_EMISSIVE = new THREE.Color(0x252019);
-const binderCoverCustomBaseColor = new THREE.Color(BINDER_COVER_BASE_COLOR);
-const binderCoverCustomTableColor = new THREE.Color(BINDER_COVER_TABLE_COLOR);
-const binderCoverCustomBaseEmissive = new THREE.Color(BINDER_COVER_BASE_EMISSIVE);
-const binderCoverCustomTableEmissive = new THREE.Color(BINDER_COVER_TABLE_EMISSIVE);
-let binderCoverColorPaletteSource = "";
 const BINDER_COVER_BASE_EMISSIVE_INTENSITY = 0.28;
-const BINDER_COVER_TABLE_EMISSIVE_INTENSITY = 1.05;
 const BINDER_TABLE_COVER_RENDER_ORDER = 12;
 const BINDER_FRONT_COVER_EMBLEM_DEFAULT_ASSET = "assets/ui/crucidrifella-statue-cover.webp?v=crucidrifella-cover-1";
 const BINDER_FRONT_COVER_EMBLEM_DEFAULT_ASPECT = 1142 / 1500;
@@ -963,18 +958,16 @@ const BINDER_EVIL_TABLE_SWAP_SELECTED_LIFT = 1.72;
 const BINDER_EVIL_TABLE_SWAP_PATH_BEND = 0.82;
 const BINDER_EVIL_TABLE_SWAP_STORAGE_KEY = "cardnft:evilBinderTableSwap:v1";
 const BINDER_EVIL_TABLE_SWAP_ARRIVAL_MAX_AGE_MS = 15_000;
-const BINDER_PLASTIC_REST_OPACITY = 0.066;
-const BINDER_PLASTIC_ACTIVE_OPACITY = 0.13;
+const BINDER_PLASTIC_REST_OPACITY = 0.03;
+const BINDER_PLASTIC_ACTIVE_OPACITY = 0.054;
+const BINDER_STRIP_REST_OPACITY = 0.51;
+const BINDER_STRIP_ACTIVE_OPACITY = 0.6;
 const CLEAR_BINDER_PAGE_COLOR = 0x111315;
 const CLEAR_BINDER_PAGE_OPACITY = 0.84;
 const CLEAR_BINDER_POCKET_OPACITY = 1;
 const CLEAR_BINDER_COVERED_STICKER_OPACITY = 1 - CLEAR_BINDER_PAGE_OPACITY;
-const BINDER_FROST_REST_OPACITY = 0.018;
-const BINDER_FROST_ACTIVE_OPACITY = 0.038;
-const BINDER_GLOSS_REST_OPACITY = 0.014;
-const BINDER_GLOSS_ACTIVE_OPACITY = 0.034;
-const BINDER_SEAM_REST_OPACITY = 0.28;
-const BINDER_SEAM_ACTIVE_OPACITY = 0.44;
+const BINDER_GLOSS_REST_OPACITY = 0.45;
+const BINDER_GLOSS_ACTIVE_OPACITY = 0.59;
 const BINDER_TOP_PAGE_RENDER_ORDER = 620;
 const BINDER_FLIPPING_PAGE_RENDER_ORDER = 760;
 const BINDER_FLIPPING_PAGE_CARD_RENDER_ORDER = 900;
@@ -1683,6 +1676,7 @@ let binderRoot;
 let binderTableGroup;
 let binderTableMaterials = [];
 let binderTableSurfaceMaterial = null;
+let binderTableShadows = null;
 let binderTableSurfaceTexturesPromise = null;
 const binderTableSurfaceTextures = new Map();
 let binderTableDisplayModelRoot = null;
@@ -1705,6 +1699,7 @@ let binderEvilTableSetRoot;
 let binderEvilTableEntries = [];
 let binderEvilTableCollectionOrder = null;
 let binderEvilTableSetOpacity = 0;
+let binderSideFadeLayer = null;
 let binderEvilTableSwapState = null;
 let binderTableViewProgress = 0;
 let binderTableViewTarget = 0;
@@ -1712,19 +1707,13 @@ let binderTableViewAnimation = null;
 let binderCardGeometry = null;
 let binderPocketBackingGeometry = null;
 let binderStickerGeometry = null;
-let binderColumnSheetGeometry = null;
-let binderColumnGlossGeometry = null;
-let binderVerticalSeamGeometry = null;
-let binderHorizontalSeamGeometry = null;
+let binderSleeveSurfaces = null;
 let binderLoadingRingGeometry = null;
 let binderLoadingRingMaterial = null;
-let binderCoverTexture = null;
-let binderCustomCoverTexture = null;
+let binderCoverGrain = null;
 const binderFrontCoverEmblemTextures = new Map();
 const binderFrontCoverEmblemTexturePromises = new Map();
 let binderIntroNoteTexture = null;
-let binderSleeveFrostTexture = null;
-let paperRoughnessTexture = null;
 let binderPlaceholderTexture = null;
 let binderCardMeshes = [];
 let binderCardMeshByPosition = new Map();
@@ -1801,8 +1790,8 @@ const binderRaycaster = new THREE.Raycaster();
 const binderPointer = new THREE.Vector2();
 const screensaverRaycaster = new THREE.Raycaster();
 const screensaverPointer = new THREE.Vector2();
-const binderDefaultCameraPosition = new THREE.Vector3(0, 0.24, 10);
-const binderDefaultCameraLookAt = new THREE.Vector3(0, 0.24, 0);
+const binderDefaultCameraPosition = new THREE.Vector3(0, BINDER_CAMERA_Y, 10);
+const binderDefaultCameraLookAt = new THREE.Vector3(0, BINDER_CAMERA_Y, 0);
 const binderDesiredCameraPosition = new THREE.Vector3();
 const binderDesiredCameraLookAt = new THREE.Vector3();
 const binderCurrentCameraLookAt = binderDefaultCameraLookAt.clone();
@@ -1811,7 +1800,21 @@ const binderIntroFocusWorldPosition = new THREE.Vector3();
 const binderIntroFocusLocalPosition = new THREE.Vector3();
 const binderIntroFocusWorldScale = new THREE.Vector3();
 
-init().then(() => window.cardSceneTransition?.ready()).catch((error) => {
+init().then(() => {
+  window.cardSceneTransition?.ready();
+  const loader = document.getElementById("showroomLoader");
+  if (loader) {
+    loader.classList.add("is-ready");
+    setTimeout(() => loader.remove(), 480);
+  }
+}).catch((error) => {
+  const loader = document.getElementById("showroomLoader");
+  if (loader) {
+    const retry = document.createElement("a");
+    retry.href = location.href;
+    retry.textContent = "Try again";
+    loader.replaceChildren("The showroom couldn’t load.", retry);
+  }
   window.cardSceneTransition?.ready();
   dismissWalletBinderDirectoryArrivalBridge();
   console.error("Binder initialization failed", error);
@@ -1888,7 +1891,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-45"),
+    import("./showroom.js?v=showroom-controls-47"),
     import("./showroom-hand.js?v=10"),
     createShowroomBridge(),
   ]);
@@ -2109,15 +2112,13 @@ async function createShowroomBridge() {
       await ensureFavoriteCollectionCards();
       return CARDS.some((card,index)=>favorites.has(favoriteKey(index)));
     },
-    prewarm: () => prewarmShowroomBinder(),
+    prewarm: cover => prewarmShowroomBinder(cover),
+    beginPickup: () => beginShowroomPickup(),
     async open(entry, settled) {
       await this.openEntry(entry, settled);
-      // Link the binder's programs before it lifts off the table.
+      // Keep the lit cover in place while the interactive pages finish loading.
       await ensureBinderEnvironment();
       await compileBinderScenePrograms();
-      // One frame now, while the binder still sits on the table: anything the
-      // background compile could not finish (no parallel-compile support) is
-      // paid here instead of on the first frame of the flight.
       if (galleryOpen && isBinderMode && !els.binderPanel.hidden) {
         resizeBinderRenderer();
         renderBinderSceneOnce({ includePreload: false, immediateCamera: true });
@@ -2171,6 +2172,21 @@ async function createShowroomBridge() {
       setBinderTableView(false, { immediate: true });
       scheduleWalletHoldingsRefresh();
     },
+    // Aim the first lift at the closed cover even before the viewer has
+    // loaded a collection or allocated its renderer.
+    pickupTarget: () => {
+      const w = getAppViewportWidth(), h = getAppViewportHeight();
+      const fov = THREE.MathUtils.degToRad(BINDER_VIEW_FOV);
+      const distance = getBinderCameraDistance(w, h, fov, isBinderSinglePageViewport(w, h));
+      const frontZ = BINDER_COVER_Z + 2 * BINDER_COVER_SPINE_ARC_LENGTH / Math.PI
+        + BINDER_COVER_ARTWORK_OFFSET;
+      const pixelsPerUnit = h / (2 * (distance - frontZ) * Math.tan(fov / 2));
+      const project = y => ({
+        x: (2 * appViewportLeft + w) / innerWidth - 1,
+        y: 1 - (2 * appViewportTop + h - 2 * (BINDER_ROOT_Y - BINDER_CAMERA_Y + y) * pixelsPerUnit) / innerHeight,
+      });
+      return { center: project(0), top: project(height / 2), bottom: project(-height / 2) };
+    },
     pickupFrame: () => {
       resizeBinderRenderer();
       // setGalleryOpen resets the root's horizontal offset. Apply the full
@@ -2212,10 +2228,34 @@ async function createShowroomInsideTexture(settings, width, height) {
     try { return { sticker, image: await loadTextureImage(sticker.imageUrl) }; } catch { return null; }
   }));
   for (const entry of images) if (entry) drawBinderCoverStickerImage(context, entry.sticker, entry.image);
-  const texture = configureDisplayTexture(new THREE.CanvasTexture(canvas));
+  const texture = configureDisplayTexture(new THREE.CanvasTexture(canvas), { mipmaps: true });
   texture.userData.linkBounds = bounds.linkBounds;
   texture.userData.focusBounds = bounds.focusBounds;
   return texture;
+}
+
+// Borrow the viewer's transparent canvas for the lift. Its normal parent
+// is hidden while walking. Page setup can continue behind the moving cover.
+function beginShowroomPickup() {
+  initBinderScene();
+  void ensureBinderEnvironment();
+  const canvas = els.binderCanvas;
+  const parent = canvas.parentNode, next = canvas.nextSibling;
+  showroomPickupActive = true;
+  canvas.classList.add("showroom-flying");
+  canvas.style.opacity = "0";
+  document.body.append(canvas);
+  resizeBinderRenderer();
+  return {
+    renderer: binderRenderer, scene: binderScene, fov: BINDER_VIEW_FOV,
+    finish() {
+      showroomPickupActive = false;
+      parent.insertBefore(canvas, next);
+      canvas.classList.remove("showroom-flying");
+      canvas.style.removeProperty("opacity");
+      if (showroomBinderEntry && galleryOpen && binderShellState) renderBinderFrame();
+    },
+  };
 }
 
 function createShowroomArtworkMesh(texture, width, height) {
@@ -2254,23 +2294,51 @@ function createShowroomBinderModel(artwork, cardCount, collectionId = ACTIVE_COL
   shell.position.x = -BINDER_CLOSED_COVER_CENTER_X;
   shell.position.z = -BINDER_COVER_Z + BINDER_COVER_THICKNESS / 2;
   model.add(shell);
-  const leaves = Math.min(10, Math.max(1, Math.ceil(cardCount / BINDER_PAGE_SLOTS)));
-  // Stacked plastic leaves: glossier than the cover so their edges catch the floor lights.
-  const pageMaterial = new THREE.MeshStandardMaterial({ color: 0x2b3030, roughness: .34, metalness: .1, envMapIntensity: 1.2 });
-  const pages = new THREE.InstancedMesh(createRoundedCoreGeometry(
-    BINDER_PAGE_WIDTH, BINDER_PAGE_HEIGHT, .018, .045,
-  ), pageMaterial, leaves);
-  const pageTransform = new THREE.Matrix4();
-  for (let i = 0; i < leaves; i++) {
-    pageTransform.makeTranslation(BINDER_PAGE_WIDTH / 2, 0, -.20 + i * .023);
-    pages.setMatrixAt(i, pageTransform);
-  }
-  pages.instanceMatrix.needsUpdate = true;
-  pages.computeBoundingSphere();
-  shell.add(pages);
+  shell.add(createClosedBinderPages(cardCount));
   model.scale.setScalar(.94 / state.coverHeight);
   model.traverse(object => { if (object.isMesh) { object.castShadow = true; object.receiveShadow = true; } });
   return model;
+}
+
+// Touching leaves avoid alternating bright gaps and razor-thin surfaces
+// on the show floor. Let the edge highlights blur away at oblique angles.
+let binderPageEdgeTexture;
+function createClosedBinderPages(cardCount) {
+  if (!binderPageEdgeTexture) {
+    const ridge = [138, 156, 184, 201, 211, 222, 227, 166];
+    const data = new Uint8Array(ridge.flatMap(v => [v, v, v, 255]));
+    const texture = new THREE.DataTexture(data, 1, ridge.length);
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    binderPageEdgeTexture = texture;
+  }
+  const leaves = Math.min(10, Math.max(1, Math.ceil(cardCount / BINDER_PAGE_SLOTS)));
+  const thickness = 0.023;
+  const geometry = createRoundedCoreGeometry(
+    BINDER_PAGE_WIDTH - 0.11, BINDER_PAGE_HEIGHT - 0.04, thickness, 0.06,
+  );
+  const { position, uv } = geometry.attributes;
+  for (let i = 0; i < position.count; i += 1) {
+    uv.setXY(i, 0.5, position.getZ(i) / thickness + 0.5);
+  }
+  const material = new THREE.MeshStandardMaterial({
+    map: binderPageEdgeTexture, color: 0x464e50, roughness: 0.54,
+    metalness: 0.04, envMapIntensity: 0.46,
+  });
+  const pages = new THREE.InstancedMesh(geometry, material, leaves);
+  const transform = new THREE.Matrix4();
+  const tint = new THREE.Color();
+  for (let i = 0; i < leaves; i++) {
+    transform.makeTranslation(BINDER_PAGE_WIDTH / 2, 0, -0.20 + i * thickness);
+    pages.setMatrixAt(i, transform);
+    const light = 0.52 + 0.42 * Math.sin(Math.PI * (i + 0.5) / leaves);
+    pages.setColorAt(i, tint.setScalar(light));
+  }
+  pages.computeBoundingSphere();
+  return pages;
 }
 
 async function prepareRestoredLazyData(state) {
@@ -14452,7 +14520,7 @@ function initBinderScene() {
   binderRenderer.setClearColor(0x000000, 0);
 
   binderScene = new THREE.Scene();
-  binderCamera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
+  binderCamera = new THREE.PerspectiveCamera(BINDER_VIEW_FOV, 1, 0.1, 100);
   binderCamera.up.set(0, 1, 0);
 
   const ambient = new THREE.HemisphereLight(0xffffff, 0x15110d, 1.38);
@@ -14477,7 +14545,7 @@ function initBinderScene() {
 
   binderRoot = new THREE.Group();
   binderRoot.rotation.x = 0;
-  binderRoot.position.y = 0.84;
+  binderRoot.position.y = BINDER_ROOT_Y;
   binderActivePlacementRoot.add(binderRoot);
 
   binderEvilTableSetRoot = createEvilBinderTableSet();
@@ -14544,17 +14612,15 @@ function scheduleBinderEnvironment() {
   }
 }
 
-// Show floor only. Creating the binder's WebGL context and linking its shader
-// programs used to happen on the first pickup, inside the pickup animation.
-// Warm-up does the context, static geometry and environment ahead of time;
-// compileBinderScenePrograms then links whatever a freshly opened binder needs
-// off the main thread, before the binder leaves the table.
+// Compile the permanent collection shell with the viewer lights. The viewer's
+// own table and side books can be disposed during a pickup, while Three is
+// still polling shader status, and aren't needed for the lift.
 let showroomBinderPrewarmPromise = null;
-function prewarmShowroomBinder() {
+function prewarmShowroomBinder(cover) {
   showroomBinderPrewarmPromise ||= (async () => {
     initBinderScene();
     await ensureBinderEnvironment();
-    await compileBinderScenePrograms();
+    if (cover && !binderContextLost) await binderRenderer.compileAsync?.(cover, binderCamera, binderScene);
   })().catch((error) => { console.warn("Binder warm-up skipped", error); });
   return showroomBinderPrewarmPromise;
 }
@@ -14624,6 +14690,8 @@ function createBinderTable() {
   surface.position.z = BINDER_TABLE_DEPTH / 2 + 0.006;
   surface.renderOrder = -100;
   table.add(surface);
+  binderTableShadows = createBinderTableShadows(surface);
+  table.add(binderTableShadows.mesh);
 
   binderTableDisplayModelRoot = new THREE.Group();
   binderTableDisplayModelRoot.name = "binder-table-display-model";
@@ -15454,9 +15522,9 @@ async function warmBinderTableDisplayModelEntries(entries) {
     } else if (typeof binderRenderer.compile === "function") {
       binderRenderer.compile(binderScene, binderCamera);
     }
-    binderRenderer.render(binderScene, binderCamera);
+    renderBinderFrame();
     await nextAnimationFrame();
-    binderRenderer.render(binderScene, binderCamera);
+    renderBinderFrame();
   } catch {
     // Normal rendering remains available if eager GPU preparation is unsupported.
   } finally {
@@ -15616,7 +15684,7 @@ function createEvilBinderTableProxy(collectionId, slot) {
   const group = new THREE.Group();
   group.name = `evil-binder-proxy-${collectionId}`;
   const baseX = slot * BINDER_EVIL_TABLE_SIDE_X;
-  const baseY = 0.84;
+  const baseY = BINDER_ROOT_Y;
   const baseZ = BINDER_EVIL_TABLE_SIDE_Z;
   group.position.set(baseX, baseY, baseZ);
   group.scale.setScalar(BINDER_EVIL_TABLE_SIDE_SCALE);
@@ -15635,45 +15703,18 @@ function createEvilBinderTableProxy(collectionId, slot) {
     coverWidth,
     coverHeight,
   } = shellState;
-  const fadedMaterials = [];
-
-  const prepareCoverLayer = (mesh, {
-    depthWrite,
-    renderOrder,
-  }) => {
-    const material = mesh.material;
-    material.color.copy(BINDER_COVER_TABLE_COLOR);
-    material.emissive.copy(BINDER_COVER_TABLE_EMISSIVE);
-    material.emissiveIntensity = BINDER_COVER_TABLE_EMISSIVE_INTENSITY;
-    material.transparent = true;
-    material.opacity = 0;
-    material.depthWrite = false;
-    material.needsUpdate = true;
-    mesh.renderOrder = renderOrder;
-    fadedMaterials.push({
-      material,
-      baseOpacity: 1,
-      targetTransparent: true,
-      targetDepthWrite: depthWrite,
-    });
-  };
-
   applyBinderShellClosureGeometry(shellState, -1);
   shell.position.x = -BINDER_CLOSED_COVER_CENTER_X;
-  prepareCoverLayer(leftCover, {
-    depthWrite: false,
-    renderOrder: BINDER_CLOSING_COVER_RENDER_ORDER,
-  });
-  prepareCoverLayer(rightCover, {
-    depthWrite: true,
-    renderOrder: BINDER_TABLE_COVER_RENDER_ORDER,
-  });
-  prepareCoverLayer(spine, {
-    depthWrite: true,
-    renderOrder: BINDER_TABLE_COVER_RENDER_ORDER,
-  });
+  const pages = createClosedBinderPages(COLLECTION_CARD_COUNTS[collectionId]);
+  pages.renderOrder = BINDER_TABLE_COVER_RENDER_ORDER + 1;
+  shell.add(pages);
+  // Keep the closed models solid throughout the fade. Transparent sorting
+  // keeps the boards and artwork in the same order during a swap.
+  for (const mesh of [leftCover, rightCover, spine, pages]) mesh.material.transparent = true;
+  leftCover.material.depthWrite = false;
+  leftCover.renderOrder = BINDER_CLOSING_COVER_RENDER_ORDER;
+  rightCover.renderOrder = spine.renderOrder = BINDER_TABLE_COVER_RENDER_ORDER;
   setBinderFrontCoverEmblemLayer(emblem, true);
-  setBinderFrontCoverEmblemOpacity(emblem, 0);
 
   const hitMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(coverWidth, coverHeight),
@@ -15701,9 +15742,6 @@ function createEvilBinderTableProxy(collectionId, slot) {
     slot,
     group,
     hitMesh,
-    emblem,
-    shellState,
-    fadedMaterials,
     baseX,
     baseY,
     baseZ,
@@ -15730,44 +15768,84 @@ function getEvilBinderTableSetBaseOpacity() {
   return easeInOutCubic(closureProgress) * clamp(binderTableViewProgress, 0, 1);
 }
 
-function setEvilBinderTableEntryOpacity(entry, opacity) {
-  const nextOpacity = clamp(opacity, 0, 1);
-  entry.group.visible = nextOpacity > 0.001;
-  for (const {
-    material,
-    baseOpacity,
-    targetTransparent = false,
-    targetDepthWrite = true,
-  } of entry.fadedMaterials) {
-    material.opacity = baseOpacity * nextOpacity;
-    const fullyVisible = nextOpacity >= 0.999;
-    const transparent = fullyVisible ? targetTransparent : true;
-    const depthWrite = fullyVisible ? targetDepthWrite : false;
-    if (
-      material.transparent !== transparent
-      || material.depthWrite !== depthWrite
-    ) {
-      material.transparent = transparent;
-      material.depthWrite = depthWrite;
-      material.needsUpdate = true;
-    }
-  }
-  setBinderFrontCoverEmblemOpacity(entry.emblem, 0.92 * nextOpacity);
-}
-
 function applyEvilBinderTableSetVisibility() {
   if (!binderEvilTableSetRoot || !binderEvilTableEntries.length) return;
 
-  const baseOpacity = getEvilBinderTableSetBaseOpacity();
-  binderEvilTableSetOpacity = baseOpacity;
-  for (const entry of binderEvilTableEntries) {
-    // Once the three-binder set is visible, keep every binder fully solid
-    // while they trade places. Position and lift communicate the swap.
-    setEvilBinderTableEntryOpacity(entry, baseOpacity);
+  binderEvilTableSetOpacity = getEvilBinderTableSetBaseOpacity();
+  const visible = binderEvilTableSetOpacity > 0.001;
+  binderEvilTableSetRoot.visible = visible;
+  for (const entry of binderEvilTableEntries) entry.group.visible = visible;
+}
+
+function createBinderSideFadeLayer() {
+  // The framebuffer already contains antialiased, premultiplied display
+  // colors. Scale all four channels together without a second lighting pass.
+  const material = new THREE.ShaderMaterial({
+    uniforms: { uBooks: { value: null }, uOpacity: { value: 1 } },
+    transparent: true,
+    premultipliedAlpha: true,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    vertexShader: `
+      void main() {
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uBooks;
+      uniform float uOpacity;
+      void main() {
+        gl_FragColor = texelFetch(uBooks, ivec2(gl_FragCoord.xy), 0) * uOpacity;
+      }
+    `,
+  });
+  const layer = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  layer.name = "binder-side-fade";
+  layer.frustumCulled = false;
+  layer.renderOrder = -40; // Above the wood and props, behind the opening binder.
+  layer.visible = false;
+  binderScene.add(layer);
+  return layer;
+}
+
+function renderBinderFrame() {
+  if (showroomPickupActive) return;
+  const sides = binderEvilTableSetRoot;
+  if (!sides?.visible || binderEvilTableSetOpacity >= 0.999) {
+    binderRenderer.render(binderScene, binderCamera);
+    return;
   }
-  binderEvilTableSetRoot.visible = binderEvilTableEntries.some(
-    (entry) => entry.group.visible,
-  );
+
+  // Only during a fade, capture both closed books together against clear
+  // black. Their covers still hide the pages, and decals keep their color.
+  binderSideFadeLayer ??= createBinderSideFadeLayer();
+  const layer = binderSideFadeLayer;
+  const { uBooks, uOpacity } = layer.material.uniforms;
+  const { width, height } = binderRenderer.domElement;
+  if (!uBooks.value || uBooks.value.image.width !== width || uBooks.value.image.height !== height) {
+    uBooks.value?.dispose();
+    uBooks.value = new THREE.FramebufferTexture(width, height);
+  }
+  uOpacity.value = binderEvilTableSetOpacity;
+  const showTable = binderTableGroup.visible;
+  const showActive = binderActivePlacementRoot.visible;
+  try {
+    binderTableGroup.visible = false;
+    binderActivePlacementRoot.visible = false;
+    binderRenderer.render(binderScene, binderCamera);
+    binderRenderer.copyFramebufferToTexture(uBooks.value);
+    binderTableGroup.visible = showTable;
+    binderActivePlacementRoot.visible = showActive;
+    sides.visible = false;
+    layer.visible = true;
+    binderRenderer.render(binderScene, binderCamera);
+  } finally {
+    binderTableGroup.visible = showTable;
+    binderActivePlacementRoot.visible = showActive;
+    sides.visible = true;
+    layer.visible = false;
+  }
 }
 
 function canStartEvilBinderTableSwap() {
@@ -15829,14 +15907,15 @@ function updateEvilBinderTableSwap(now = performance.now()) {
   const entry = state.selectedEntry;
   state.progress = easedProgress;
 
+  // Scale around the book's center so its cover and shadow land exactly
+  // where the smaller side copy will take over.
+  const activeScale = THREE.MathUtils.lerp(1, BINDER_EVIL_TABLE_SIDE_SCALE, easedProgress);
   binderActivePlacementRoot.position.set(
     THREE.MathUtils.lerp(0, entry.baseX, easedProgress),
-    -entry.slot * BINDER_EVIL_TABLE_SWAP_PATH_BEND * arc,
+    entry.baseY * (1 - activeScale) - entry.slot * BINDER_EVIL_TABLE_SWAP_PATH_BEND * arc,
     BINDER_EVIL_TABLE_SWAP_ACTIVE_LIFT * arc,
   );
-  binderActivePlacementRoot.scale.setScalar(
-    THREE.MathUtils.lerp(1, BINDER_EVIL_TABLE_SIDE_SCALE, easedProgress),
-  );
+  binderActivePlacementRoot.scale.setScalar(activeScale);
   entry.group.position.set(
     THREE.MathUtils.lerp(entry.baseX, 0, easedProgress),
     entry.baseY + entry.slot * BINDER_EVIL_TABLE_SWAP_PATH_BEND * arc,
@@ -15987,7 +16066,7 @@ function commitActiveEvilBinderCollection(
   if (binderPresentationRoot) {
     binderEvilTableSetRoot = createEvilBinderTableSet();
     binderPresentationRoot.add(binderEvilTableSetRoot);
-    setBinderTableView(true, { immediate: true, updateControls: false });
+    setBinderTableView(!IS_SHOWROOM, { immediate: true, updateControls: false });
   }
 
   if (prepareBinder) {
@@ -16195,61 +16274,107 @@ function applyBinderTableViewProgress() {
   applyEvilBinderTableSetVisibility();
 }
 
-function applyBinderTableCoverVisibility(progress) {
-  if (!binderShellState) return;
+// Draw the two boards and the two optional side books in one pass on the
+// wood. Taking the strongest contribution avoids dark seams and double
+// shadows when covers overlap or the books trade places.
+function createBinderTableShadows(surface) {
+  const bounds = Array.from({ length: 4 }, () => new THREE.Vector4());
+  const weights = Array.from({ length: 4 }, () => new THREE.Vector2());
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: { uBounds: { value: bounds }, uWeights: { value: weights } },
+    vertexShader: `
+      varying vec2 vPoint;
+      void main() {
+        vPoint = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vPoint;
+      uniform vec4 uBounds[4];
+      uniform vec2 uWeights[4];
+      void main() {
+        float alpha = 0.0;
+        for (int i = 0; i < 4; i++) {
+          if (uWeights[i].x <= 0.0) continue;
+          vec4 box = uBounds[i];
+          vec2 q = abs(vPoint - box.xy) - box.zw + 0.09;
+          float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.09;
+          float lift = uWeights[i].y;
+          float contact = 1.0 - smoothstep(-0.05, 0.12, d);
+          float soft = 1.0 - smoothstep(-0.12, 0.36 + 0.45 * lift, d);
+          float shade = 0.11 * contact * (1.0 - lift) + 0.07 * soft;
+          alpha = max(alpha, shade * uWeights[i].x);
+        }
+        gl_FragColor = vec4(0.0, 0.0, 0.0, alpha);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(surface.geometry, material);
+  mesh.position.z = surface.position.z + 0.001;
+  mesh.renderOrder = surface.renderOrder + 1;
+  mesh.visible = false;
 
-  const visibility = clamp(progress, 0, 1);
-  const palette = getBinderCoverColorPalette();
-  for (const mesh of [
-    binderShellState.leftCover,
-    binderShellState.rightCover,
-    binderShellState.spine,
-  ]) {
-    const material = mesh?.material;
-    if (!material) continue;
-    if (material.userData.binderColorFaithful) {
-      material.color.setRGB(0, 0, 0);
-      material.emissive.lerpColors(
-        palette.base,
-        palette.table,
-        visibility,
+  // The viewer and wood have different origins. Project the resting plane
+  // onto the wood once per frame, independently of the pickup rotation.
+  const axis = new THREE.Vector3(1, 0, 0);
+  const origin = new THREE.Vector3(0, BINDER_TABLE_VIEW_Y - BINDER_TABLE_Y,
+    BINDER_TABLE_VIEW_Z - BINDER_TABLE_Z).applyAxisAngle(axis, -BINDER_TABLE_VIEW_TILT);
+  const eye = new THREE.Vector3();
+
+  function update(direction, progress) {
+    const settled = THREE.MathUtils.smoothstep(binderTableViewProgress, 0.68, 1);
+    mesh.visible = settled > 0;
+    if (!mesh.visible) return;
+    eye.copy(binderDefaultCameraPosition);
+    eye.y -= BINDER_TABLE_Y;
+    eye.z -= BINDER_TABLE_Z;
+    eye.applyAxisAngle(axis, -BINDER_TABLE_VIEW_TILT);
+    for (const weight of weights) weight.set(0, 0);
+
+    function cast(index, group, x, y, halfWidth, height, opacity) {
+      const scale = group.scale.x * BINDER_TABLE_VIEW_SCALE;
+      const z = origin.z + (BINDER_COVER_Z - BINDER_COVER_THICKNESS / 2) * scale;
+      const projection = (eye.z - mesh.position.z) / (eye.z - z);
+      const cx = group.position.x * BINDER_TABLE_VIEW_SCALE + x * scale;
+      const cy = origin.y + group.position.y * BINDER_TABLE_VIEW_SCALE + y * scale;
+      bounds[index].set(
+        THREE.MathUtils.lerp(eye.x, cx, projection),
+        THREE.MathUtils.lerp(eye.y, cy, projection) - 0.035,
+        halfWidth * scale * projection,
+        binderShellState.coverHeight / 2 * scale * projection,
       );
-      material.emissiveIntensity = 1;
-      continue;
+      const lift = 1 - Math.exp(-2 * (group.position.z + height));
+      weights[index].set(settled * opacity * (1 - 0.9 * lift), lift);
     }
-    material.color.lerpColors(
-      palette.base,
-      palette.table,
-      visibility,
-    );
-    material.emissive.lerpColors(
-      palette.baseEmissive,
-      palette.tableEmissive,
-      visibility,
-    );
-    material.emissiveIntensity = THREE.MathUtils.lerp(
-      BINDER_COVER_BASE_EMISSIVE_INTENSITY,
-      BINDER_COVER_TABLE_EMISSIVE_INTENSITY,
-      visibility,
-    );
+
+    const active = binderActivePlacementRoot;
+    const closedHalf = binderShellState.coverWidth / 2;
+    const { x, y, z } = binderRoot.position;
+    if (binderOuterFlipState) {
+      // Keep the footprint centered through the front/back handoff.
+      const tilt = Math.sin(Math.PI * binderOuterFlipState.progress);
+      cast(0, active, 0, y, closedHalf * (1 - 0.65 * tilt * tilt), z, 1);
+    } else {
+      const side = direction || 1;
+      const halfWidth = THREE.MathUtils.lerp(BINDER_CLOSED_COVER_CENTER_X, closedHalf, progress);
+      const offset = BINDER_COVER_OUTER_X - halfWidth;
+      cast(0, active, x - side * offset, y, halfWidth, 0, 1);
+      if (progress < 0.5) {
+        const angle = Math.PI * progress;
+        const reach = Math.cos(angle);
+        cast(1, active, x + side * offset * reach, y, halfWidth * reach,
+          closedHalf * Math.sin(angle), reach);
+      }
+    }
+    binderEvilTableEntries.forEach(({ group }, index) => {
+      if (group.visible) cast(2 + index, group, 0, 0, closedHalf, 0, binderEvilTableSetOpacity);
+    });
   }
-  const ringDepthScale = THREE.MathUtils.lerp(
-    1,
-    BINDER_TABLE_RING_DEPTH_SCALE,
-    visibility,
-  );
-  for (const ring of binderShellState.rings) {
-    ring.scale.set(BINDER_RING_SCALE_X, ringDepthScale, 1);
-  }
-  const tableSeamZ = binderShellState.coverZ + BINDER_COVER_THICKNESS / 2 + 0.013;
-  binderShellState.seam.position.z = THREE.MathUtils.lerp(
-    0.075,
-    tableSeamZ,
-    visibility,
-  );
-  binderShellState.seam.renderOrder = visibility > 0.001
-    ? BINDER_TABLE_COVER_RENDER_ORDER + 1
-    : 0;
+  return { mesh, update };
 }
 
 function updateBinderItems(indexes) {
@@ -16335,8 +16460,8 @@ function createBinderModel(indexes, placeholderTexture) {
     model.add(page.group);
     binderPages.push(page);
   }
-  if (materials.plastic) materials.plastic.dispose();
-  if (materials.seam) materials.seam.dispose();
+  materials.plastic.dispose();
+  materials.strip.dispose();
   if (materials.pageBacking) materials.pageBacking.dispose();
   if (materials.pocketBacking) materials.pocketBacking.dispose();
 
@@ -16352,33 +16477,26 @@ function createBinderShell() {
   binderIntroFocusMeshes = [];
   binderShellState = createBinderCoverShellModel({
     collectionId: ACTIVE_COLLECTION_ID,
-    includeIntroNote: true,
+    interactive: true,
   });
+  const pages = createClosedBinderPages(binderVisibleIndexes.length);
+  pages.renderOrder = BINDER_TABLE_COVER_RENDER_ORDER + 1;
+  pages.material.transparent = true;
+  binderShellState.closedPages = pages;
+  binderShellState.shell.add(pages);
   updateBinderShellTransforms();
   return binderShellState.shell;
 }
 
 function createBinderCoverShellModel({
   collectionId = ACTIVE_COLLECTION_ID,
-  includeIntroNote = false,
+  interactive = false,
   emblemActive = false,
   showroomCover = null,
   showroomCollection = false,
 } = {}) {
   const shell = new THREE.Group();
   const coverMaterial = createBinderCoverMaterial(showroomCover?.settings, showroomCollection);
-  // Polished steel rings. The faint emissive floor keeps them readable on
-  // devices that run without an environment map to reflect.
-  const ringMaterial = new THREE.MeshStandardMaterial({
-    color: 0xcfd3d6,
-    roughness: 0.3,
-    metalness: 0.9,
-    emissive: 0x2c2e30,
-    emissiveIntensity: 0.5,
-    envMapIntensity: 1.25,
-    transparent: true,
-    depthWrite: false,
-  });
   const spineHalfWidth = BINDER_COVER_SPINE_WIDTH / 2;
   const coverWidth = BINDER_COVER_OUTER_X - spineHalfWidth;
   const coverHeight = BINDER_PAGE_HEIGHT + BINDER_COVER_VERTICAL_OVERHANG;
@@ -16428,10 +16546,10 @@ function createBinderCoverShellModel({
   walletCoverArtwork.position.set(
     leftCover.position.x,
     0,
-    -BINDER_COVER_THICKNESS / 2 - 0.014,
+    -BINDER_COVER_ARTWORK_OFFSET,
   );
   leftPivot.add(walletCoverArtwork);
-  if (includeIntroNote) {
+  if (interactive) {
     const introNote = createBinderIntroNote(coverWidth, coverHeight);
     introNote.position.set(
       leftCover.position.x,
@@ -16458,68 +16576,36 @@ function createBinderCoverShellModel({
   walletBackCoverArtwork.position.set(
     rightCover.position.x,
     0,
-    -BINDER_COVER_THICKNESS / 2 - 0.014,
+    -BINDER_COVER_ARTWORK_OFFSET,
   );
   rightPivot.add(walletBackCoverArtwork);
   shell.add(rightPivot);
 
-  const spineGeometry = new THREE.PlaneGeometry(
-    BINDER_COVER_SPINE_WIDTH,
-    spineHeight,
-    BINDER_COVER_SPINE_SEGMENTS,
-    1,
+  // Keep a solid edge across the curved spine, including at the top and
+  // bottom. Its unbent coordinates also give the grain the boards' UV scale.
+  const spineGeometry = new THREE.BoxGeometry(
+    BINDER_COVER_SPINE_WIDTH, spineHeight, BINDER_COVER_THICKNESS,
+    BINDER_COVER_SPINE_SEGMENTS, 1, 1,
   );
-  const spineMaterial = coverMaterial.clone();
-  spineMaterial.side = THREE.DoubleSide;
-  const spine = new THREE.Mesh(spineGeometry, spineMaterial);
+  const { position, uv, normal } = spineGeometry.attributes;
+  for (let i = 0; i < uv.count; i += 1) {
+    uv.setXY(i,
+      normal.getX(i) ? position.getZ(i) : position.getX(i),
+      normal.getY(i) ? position.getZ(i) : position.getY(i),
+    );
+  }
+  const spine = new THREE.Mesh(spineGeometry, coverMaterial.clone());
   shell.add(spine);
 
-  const seam = new THREE.Mesh(
-    new THREE.BoxGeometry(
-      0.035,
-      spineHeight * BINDER_SPINE_SEAM_HEIGHT_RATIO,
-      0.012,
-    ),
-    // The rings' mounting bar: dark brushed steel that still reads as the
-    // gutter between the two page stacks.
-    new THREE.MeshStandardMaterial({
-      color: 0x33363a,
-      roughness: 0.46,
-      metalness: 0.8,
-      emissive: 0x08090a,
-      depthWrite: true,
-      depthTest: true,
-      transparent: true,
-    }),
-  );
-  seam.position.set(0, 0, 0.075);
-  shell.add(seam);
+  // Closed display copies never expose their hardware.
+  const hardware = interactive
+    ? createBinderHardware(BINDER_RING_YS, spineHeight * 0.9)
+    : null;
 
-  const rings = [];
-  for (const y of [-BINDER_PAGE_HEIGHT * 0.32, 0, BINDER_PAGE_HEIGHT * 0.32]) {
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(
-        0.24,
-        0.021,
-        16,
-        44,
-        BINDER_RING_VISIBLE_ARC,
-      ),
-      ringMaterial,
-    );
-    ring.position.set(0, y, 0.065);
-    ring.rotation.x = Math.PI / 2;
-    ring.scale.x = BINDER_RING_SCALE_X;
-    shell.add(ring);
-    rings.push(ring);
-  }
-
-  // Two soft shadows ground the viewer's own binder: one down the gutter,
-  // where the pages dip toward the rings, and one under the covers for when
-  // it lies on the table. The show floor draws its own under each binder.
   let gutterShadow = null;
-  let tableShadow = null;
-  if (!showroomCover && !showroomCollection) {
+  if (hardware) {
+    hardware.group.position.z = BINDER_HINGE_Z;
+    shell.add(hardware.group);
     gutterShadow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.5, spineHeight * 0.985),
       new THREE.MeshBasicMaterial({
@@ -16531,30 +16617,16 @@ function createBinderCoverShellModel({
         toneMapped: false,
       }),
     );
-    gutterShadow.position.set(0, 0, 0.084);
+    // The gutter shading belongs on the inside cover. Floating it above
+    // the rings projects a dark streak past the top edge at table angles.
+    gutterShadow.position.z = coverZ + BINDER_COVER_THICKNESS / 2 + 0.002;
     gutterShadow.renderOrder = 26;
     shell.add(gutterShadow);
-    tableShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({
-        map: createBinderTableShadowTexture(),
-        color: 0x000000,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        depthTest: false,
-        toneMapped: false,
-      }),
-    );
-    tableShadow.renderOrder = -90;
-    tableShadow.visible = false;
-    shell.add(tableShadow);
   }
 
   return {
     shell,
     gutterShadow,
-    tableShadow,
     leftPivot,
     leftCover,
     frontCoverEmblem,
@@ -16564,9 +16636,8 @@ function createBinderCoverShellModel({
     walletBackCoverArtwork,
     spine,
     spineGeometry,
-    seam,
-    rings,
-    ringMaterial,
+    spineRest: position.clone(),
+    hardware,
     coverZ,
     spineHalfWidth,
     coverWidth,
@@ -16590,6 +16661,12 @@ function updateBinderShellTransforms() {
     spine,
   } = binderShellState;
 
+  // Only the edge of the stack is seen under a closed board. Keep it out
+  // of the way while the individual interactive sleeves are in view.
+  const pages = binderShellState.closedPages;
+  pages.material.opacity = THREE.MathUtils.smoothstep(progress, 0.9, 0.99);
+  pages.visible = pages.material.opacity > 0;
+  pages.position.x = direction > 0 ? -BINDER_PAGE_WIDTH : 0;
   setBinderClosingShellLayer(leftCover, direction < 0 && progress > 0.001);
   setBinderFrontCoverEmblemLayer(
     frontCoverEmblem,
@@ -16609,6 +16686,7 @@ function updateBinderShellTransforms() {
   updateBinderRootHorizontalCentering(direction, progress);
   applyEvilBinderTableSetVisibility();
   updateBinderDefaultCameraFrame();
+  binderTableShadows.update(direction, progress);
 }
 
 function applyBinderShellClosureGeometry(shellState, closure) {
@@ -16617,9 +16695,7 @@ function applyBinderShellClosureGeometry(shellState, closure) {
     rightPivot,
     spine,
     spineGeometry,
-    seam,
-    rings,
-    ringMaterial,
+    hardware,
     coverZ,
     spineHalfWidth,
   } = shellState;
@@ -16657,55 +16733,38 @@ function applyBinderShellClosureGeometry(shellState, closure) {
   }
 
   const positions = spineGeometry.getAttribute("position");
-  const columns = BINDER_COVER_SPINE_SEGMENTS + 1;
-  for (let index = 0; index < positions.count; index += 1) {
-    const u = (index % columns) / BINDER_COVER_SPINE_SEGMENTS;
-    let x = -spineHalfWidth + u * BINDER_COVER_SPINE_WIDTH;
-    let z = coverZ;
-    if (direction < 0 && hasArc) {
-      const arcProgress = 1 - u;
-      x = spineHalfWidth - radius * Math.sin(angle * arcProgress);
-      z = coverZ + radius * (1 - Math.cos(angle * arcProgress));
-    } else if (direction > 0 && hasArc) {
-      const arcProgress = u;
-      x = -spineHalfWidth + radius * Math.sin(angle * arcProgress);
-      z = coverZ + radius * (1 - Math.cos(angle * arcProgress));
+  if (shellState.spineClosure !== signedClosure) {
+    const rest = shellState.spineRest;
+    for (let i = 0; i < positions.count; i += 1) {
+      const x = rest.getX(i);
+      const z = rest.getZ(i);
+      if (hasArc) {
+        const theta = angle * (0.5 + direction * x / BINDER_COVER_SPINE_WIDTH);
+        // Offset both faces along the local normal so the thickness stays
+        // constant and each end meets the corresponding cover pivot.
+        positions.setX(i, direction * ((radius - z) * Math.sin(theta) - spineHalfWidth));
+        positions.setZ(i, coverZ + radius - (radius - z) * Math.cos(theta));
+      } else {
+        positions.setX(i, x);
+        positions.setZ(i, coverZ + z);
+      }
     }
-    positions.setX(index, x);
-    positions.setZ(index, z);
+    positions.needsUpdate = true;
+    spineGeometry.computeVertexNormals();
+    spineGeometry.computeBoundingSphere();
+    shellState.spineClosure = signedClosure;
   }
-  positions.needsUpdate = true;
-  spineGeometry.computeVertexNormals();
   spine.visible = true;
 
   const hardwareOpacity = 1 - easeInOut(clamp(progress * 1.35, 0, 1));
-  seam.material.opacity = hardwareOpacity;
-  seam.visible = hardwareOpacity > 0.01;
-  const ringOpacity = hardwareOpacity * hardwareOpacity;
-  ringMaterial.opacity = ringOpacity;
-  for (const ring of rings) ring.visible = ringOpacity > 0.01;
+  if (hardware) {
+    hardware.group.visible = hardwareOpacity > 0.01;
+    hardware.rail.opacity = hardwareOpacity;
+    hardware.steel.opacity = hardwareOpacity * hardwareOpacity;
+  }
   if (shellState.gutterShadow) {
     shellState.gutterShadow.material.opacity = hardwareOpacity * 0.46;
     shellState.gutterShadow.visible = hardwareOpacity > 0.01;
-  }
-  if (shellState.tableShadow) {
-    // Follows the footprint from an open spread to a closed book on one side.
-    const tableShadow = shellState.tableShadow;
-    const openHalf = BINDER_COVER_OUTER_X;
-    const closedHalf = (BINDER_COVER_OUTER_X + spineHalfWidth) / 2;
-    const half = THREE.MathUtils.lerp(openHalf, closedHalf, progress);
-    // The texture keeps 44 of its 256 pixels on each side for the falloff, so
-    // size the quad to put the dense part just under the covers' edge.
-    const inner = 168 / 256;
-    tableShadow.scale.set((half * 2 - 0.1) / inner, (shellState.coverHeight - 0.1) / inner, 1);
-    tableShadow.position.set(
-      -direction * progress * BINDER_CLOSED_COVER_CENTER_X,
-      -0.17,
-      coverZ - BINDER_COVER_THICKNESS / 2 - 0.004,
-    );
-    const lying = clamp(binderTableViewProgress, 0, 1);
-    tableShadow.material.opacity = 0.85 * lying * lying;
-    tableShadow.visible = lying > 0.02;
   }
   return { direction, progress };
 }
@@ -16972,7 +17031,7 @@ async function createBinderCoverSurfaceTexture(settings, surfaceName, coverWidth
   context.imageSmoothingQuality = "high";
 
   await drawBinderCoverSurfaceContent(context, settings, surfaceName);
-  return configureDisplayTexture(new THREE.CanvasTexture(surface));
+  return configureDisplayTexture(new THREE.CanvasTexture(surface), { mipmaps: true });
 }
 
 async function renderWalletBinderDirectoryCover(canvas, rawSettings) {
@@ -17144,7 +17203,6 @@ function createBinderFrontCoverEmblem(
   mesh.userData.binderFrontCoverEmblemActive = Boolean(
     emblemEnabled && active
   );
-  mesh.userData.binderFrontCoverEmblemOpacity = 0.92;
   mesh.userData.binderFrontCoverEmblemCollectionId = collectionId;
 
   if (emblemEnabled) {
@@ -17152,7 +17210,7 @@ function createBinderFrontCoverEmblem(
       .then((texture) => {
         if (!mesh.parent) return;
         material.map = texture;
-        material.opacity = mesh.userData.binderFrontCoverEmblemOpacity;
+        material.opacity = 0.92;
         material.needsUpdate = true;
         mesh.userData.binderFrontCoverEmblemLoaded = true;
         mesh.visible = Boolean(mesh.userData.binderFrontCoverEmblemActive);
@@ -17193,7 +17251,7 @@ function getBinderFrontCoverEmblemTexture(collectionId = ACTIVE_COLLECTION_ID) {
   if (cachedPromise) return cachedPromise;
 
   const url = new URL(getBinderFrontCoverEmblemAsset(collectionId), import.meta.url).href;
-  const texturePromise = loadTexture(url)
+  const texturePromise = loadTexture(url, { mipmaps: true })
     .then((texture) => {
       binderFrontCoverEmblemTextures.set(collectionId, texture);
       binderFrontCoverEmblemTexturePromises.delete(collectionId);
@@ -17212,18 +17270,6 @@ function setBinderFrontCoverEmblemLayer(mesh, active) {
   mesh.userData.binderFrontCoverEmblemActive = active;
   mesh.visible = Boolean(active && mesh.userData.binderFrontCoverEmblemLoaded);
   mesh.renderOrder = active ? BINDER_CLOSING_COVER_RENDER_ORDER + 1 : 0;
-}
-
-function setBinderFrontCoverEmblemOpacity(mesh, opacity) {
-  if (!mesh?.material) return;
-  const nextOpacity = clamp(opacity, 0, 0.92);
-  mesh.userData.binderFrontCoverEmblemOpacity = nextOpacity;
-  mesh.material.opacity = nextOpacity;
-  mesh.visible = Boolean(
-    nextOpacity > 0.001
-    && mesh.userData.binderFrontCoverEmblemActive
-    && mesh.userData.binderFrontCoverEmblemLoaded
-  );
 }
 
 function setBinderIntroCoverLayer(active) {
@@ -17366,15 +17412,14 @@ function createBinderPageMaterials(indexes = []) {
   });
   plastic.forceSinglePass = true;
 
-  const seam = new THREE.MeshBasicMaterial({
-    color: 0x111615,
+  const strip = new THREE.MeshBasicMaterial({
+    map: getBinderSleeveSurfaces().stripMap,
     transparent: true,
-    opacity: BINDER_SEAM_REST_OPACITY,
     side: THREE.DoubleSide,
     depthWrite: false,
-    depthTest: true,
+    toneMapped: false,
   });
-  seam.forceSinglePass = true;
+  strip.forceSinglePass = true;
 
   const pageBacking = usesDedicatedClearBinderPageBacking(indexes)
     ? new THREE.MeshBasicMaterial({
@@ -17404,7 +17449,7 @@ function createBinderPageMaterials(indexes = []) {
     : null;
   if (pocketBacking) pocketBacking.forceSinglePass = true;
 
-  return { plastic, seam, pageBacking, pocketBacking };
+  return { plastic, strip, pageBacking, pocketBacking };
 }
 
 function usesDedicatedClearBinderPageBacking(indexes) {
@@ -17419,8 +17464,6 @@ function createBinderPage(pageIndex, indexes, placeholderTexture, materials) {
   const group = new THREE.Group();
   group.position.set(0, 0, -pageIndex * BINDER_PAGE_STACK_GAP);
   group.userData.pageIndex = pageIndex;
-
-  if (materials.pageBacking) addClearBinderPageBacking(group, materials.pageBacking);
 
   const cells = [];
   const cardMeshes = [];
@@ -17511,7 +17554,6 @@ function createBinderPage(pageIndex, indexes, placeholderTexture, materials) {
   }
 
   addBinderPageSheets(group, columnPivots, materials);
-  addBinderPageSeams(group, columnPivots, materials.seam);
   return {
     group,
     cells,
@@ -17528,15 +17570,12 @@ function shouldCreateBinderBackCard(cardIndex) {
 }
 
 function addClearBinderPageBacking(group, sourceMaterial) {
-  const backing = new THREE.Mesh(
-    new THREE.PlaneGeometry(BINDER_PAGE_WIDTH, BINDER_PAGE_HEIGHT, 1, 1),
-    sourceMaterial.clone(),
-  );
-  backing.position.set(BINDER_PAGE_WIDTH / 2, 0, 0);
+  const backing = new THREE.Mesh(getBinderSleeveSurfaces().column, sourceMaterial.clone());
   backing.renderOrder = 1;
   markBinderSheetLayer(backing, CLEAR_BINDER_PAGE_OPACITY, CLEAR_BINDER_PAGE_OPACITY);
   backing.userData.clearBinderPageBacking = true;
   group.add(backing);
+  return backing;
 }
 
 function addClearBinderPocketBacking(group, sourceMaterial, cardIndex, side, binderPosition) {
@@ -17605,91 +17644,101 @@ function createBinderCell(row, column) {
   return { group, row, column };
 }
 
-function addBinderPageSheets(group, columnPivots, materials) {
-  const frostMaterial = new THREE.MeshBasicMaterial({
-    color: 0xf4f8f4,
-    map: createBinderSleeveFrostTexture(),
-    transparent: true,
-    opacity: BINDER_FROST_REST_OPACITY,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    depthTest: true,
-  });
-  frostMaterial.forceSinglePass = true;
+function getBinderSleeveSurfaces() {
+  if (!binderSleeveSurfaces) {
+    const pitch = BINDER_CELL_HEIGHT + BINDER_GRID_GAP;
+    binderSleeveSurfaces = createSleeveSurfaces({
+      width: BINDER_CELL_WIDTH + BINDER_GRID_GAP,
+      height: BINDER_ROWS * pitch + 0.08,
+      rows: BINDER_ROWS,
+      lift: BINDER_CARD_LIFT + 0.002,
+      pitch,
+      stripEnd: BINDER_PAGE_INNER_MARGIN - BINDER_GRID_GAP / 2,
+      ringYs: BINDER_RING_YS,
+    });
+  }
+  return binderSleeveSurfaces;
+}
 
-  const glossMaterial = createBinderSleeveSheenMaterial();
+function addBinderPageSheets(group, columnPivots, materials) {
+  const surfaces = getBinderSleeveSurfaces();
+  const strip = new THREE.Mesh(surfaces.binding, materials.strip.clone());
+  strip.renderOrder = 6;
+  markBinderSheetLayer(strip, BINDER_STRIP_REST_OPACITY, BINDER_STRIP_ACTIVE_OPACITY);
+  group.add(strip);
 
   for (let column = 0; column < BINDER_COLUMNS; column += 1) {
-    const columnPivot = columnPivots[column] || columnPivots[0];
-    const x = getBinderColumnSheetCenterX(column) - columnPivot.anchorX;
-
-    const plasticMaterial = materials.plastic.clone();
-    plasticMaterial.opacity = BINDER_PLASTIC_REST_OPACITY;
-    const sheet = new THREE.Mesh(getBinderColumnSheetGeometry(), plasticMaterial);
-    sheet.position.set(x, 0, 0.018);
+    const pivot = columnPivots[column];
+    const x = getBinderColumnSheetCenterX(column) - pivot.anchorX;
+    // The dark backing for transparent cards stops at the punched strip and
+    // bends along the same creases as the clear film.
+    if (materials.pageBacking) {
+      addClearBinderPageBacking(pivot.group, materials.pageBacking).position.x = x;
+    }
+    const sheet = new THREE.Mesh(surfaces.column, materials.plastic.clone());
+    sheet.position.x = x;
     sheet.renderOrder = 5;
     markBinderSheetLayer(sheet, BINDER_PLASTIC_REST_OPACITY, BINDER_PLASTIC_ACTIVE_OPACITY);
-    columnPivot.group.add(sheet);
+    pivot.group.add(sheet);
 
-    const frost = new THREE.Mesh(getBinderColumnSheetGeometry(), frostMaterial.clone());
-    frost.position.set(x, 0, 0.049);
-    frost.renderOrder = 17;
-    markBinderSheetLayer(frost, BINDER_FROST_REST_OPACITY, BINDER_FROST_ACTIVE_OPACITY);
-    columnPivot.group.add(frost);
-
-    const gloss = new THREE.Mesh(getBinderColumnGlossGeometry(), glossMaterial.clone());
-    gloss.position.set(x, 0, 0.052);
+    const gloss = new THREE.Mesh(surfaces.skin, createBinderSleeveSheenMaterial());
+    gloss.position.x = x;
     gloss.renderOrder = 18;
     gloss.onBeforeRender = syncBinderSleeveSheenOpacity;
+    gloss.userData.binderPocketFilm = true;
     markBinderSheetLayer(gloss, BINDER_GLOSS_REST_OPACITY, BINDER_GLOSS_ACTIVE_OPACITY);
-    columnPivot.group.add(gloss);
+    pivot.group.add(gloss);
   }
 }
 
-// The plastic over each column of pockets. Where the old layer was a flat
-// white tint, this one answers to the viewing angle: a broad sheen that
-// shifts across the page, a tight glint that sweeps over it mid-turn, and a
-// faint vertical ripple so the film never looks perfectly flat.
 function createBinderSleeveSheenMaterial() {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uOpacity: { value: BINDER_GLOSS_REST_OPACITY },
-      uRest: { value: BINDER_GLOSS_REST_OPACITY },
+      uCardLift: { value: BINDER_CARD_LIFT },
+      uTurn: { value: 0 },
+      uFilm: { value: getBinderSleeveSurfaces().pocketMap },
       // The scene's key and rim lights.
       uLight: { value: new THREE.Vector3(2.6, 4.3, 7.4).normalize() },
       uRim: { value: new THREE.Vector3(-4.6, 2.1, 3.8).normalize() },
     },
-    // Many of these layers overlap across a whole spread, so the per-pixel
-    // work is kept to two sines and a handful of multiplies: the lighting
-    // terms are worked out at the four corners and the ripple only nudges them.
     vertexShader: `
       uniform vec3 uLight;
       uniform vec3 uRim;
+      uniform float uCardLift;
+      uniform float uTurn;
       varying vec2 vUv;
       varying vec4 vKeyRim;
       varying float vFacing;
+      varying float vPocketSheen;
       void main() {
         vUv = uv;
-        vec4 world = modelMatrix * vec4(position, 1.0);
+        // The film rises over the cards. Let it catch the lights at rest,
+        // easing back as the turning sheet catches a sharper reflection.
+        vPocketSheen = smoothstep(0.0, uCardLift, position.z) * mix(0.4, 0.22, uTurn);
+        vec3 axis = modelMatrix[2].xyz;
+        float side = sign(dot(axis, cameraPosition - modelMatrix[3].xyz));
+        vec4 world = modelMatrix * vec4(position.xy, side * position.z, 1.0);
         vec3 view = normalize(cameraPosition - world.xyz);
-        vec3 normal = normalize(mat3(modelMatrix) * normal);
-        if (dot(normal, view) < 0.0) normal = -normal;
-        vec3 across = normalize(cross(vec3(0.0, 1.0, 0.0), normal) + vec3(0.0001, 0.0, 0.0));
+        // The thin folds catch a softer highlight than their steep sides suggest.
+        vec3 n = normalize(mat3(modelMatrix) * vec3(normal.xy * 0.78, normal.z * side));
+        vec3 across = normalize(modelMatrix[0].xyz);
         vec3 keyHalf = normalize(view + uLight);
         vec3 rimHalf = normalize(view + uRim);
-        vKeyRim = vec4(dot(normal, keyHalf), dot(across, keyHalf), dot(normal, rimHalf), dot(across, rimHalf));
-        vFacing = dot(normal, view);
+        vKeyRim = vec4(dot(n, keyHalf), dot(across, keyHalf), dot(n, rimHalf), dot(across, rimHalf));
+        vFacing = dot(n, view);
         gl_Position = projectionMatrix * viewMatrix * world;
       }
     `,
     fragmentShader: `
       uniform float uOpacity;
-      uniform float uRest;
+      uniform sampler2D uFilm;
       varying vec2 vUv;
       varying vec4 vKeyRim;
       varying float vFacing;
+      varying float vPocketSheen;
       void main() {
-        float ripple = sin(vUv.x * 34.0 + sin(vUv.y * 6.0) * 1.4) * 0.04 + (vUv.y - 0.5) * 0.03;
+        float ripple = sin(vUv.x * 16.0 + sin(vUv.y * 13.0) * 1.4) * 0.019 + (vUv.y - 0.5) * 0.024;
         float key = clamp(vKeyRim.x + ripple * vKeyRim.y, 0.0, 1.0);
         float rim = clamp(vKeyRim.z + ripple * vKeyRim.w, 0.0, 1.0);
         // Powers by repeated squaring: 16 for the broad sheen, 128 for the glint.
@@ -17701,14 +17750,19 @@ function createBinderSleeveSheenMaterial() {
         float glint = kk + rr * 0.7;
         float graze = 1.0 - clamp(vFacing, 0.0, 1.0);
         float edge = graze * graze * graze;
-        // The layer's own opacity still fades it with the page; the light
-        // response rides on top at a strength the old flat tint never had.
-        float presence = uOpacity / uRest;
-        float alpha = uOpacity * 0.35 + presence * (sheen * 0.03 + glint * 0.2 + edge * 0.12);
-        gl_FragColor = vec4(vec3(1.0), clamp(alpha, 0.0, 0.5));
+        vec4 film = texture2D(uFilm, vUv);
+        float light = 0.012 + sheen * 0.021 + glint * 0.12 + edge * 0.14;
+        // Keep the film visible at the lower table angle as well.
+        float grazingSheen = 0.34 * smoothstep(0.08, 0.46, graze);
+        light += vPocketSheen * (0.08 + sheen * 0.45 + glint * 0.90 + grazingSheen);
+        float alpha = film.a + (1.0 - film.a) * light;
+        vec3 color = film.rgb + vec3(0.94, 0.97, 1.0) * light * (1.0 - film.a);
+        // Roll the highlights off as the film turns edge-on and swaps sides.
+        gl_FragColor = vec4(color, alpha) * uOpacity * smoothstep(0.0, 0.18, vFacing);
       }
     `,
     transparent: true,
+    premultipliedAlpha: true,
     side: THREE.DoubleSide,
     depthWrite: false,
     depthTest: true,
@@ -17934,104 +17988,19 @@ function createBinderLoadingRing(card, side, binderPosition) {
   return ring;
 }
 
-function getBinderColumnSheetGeometry() {
-  if (!binderColumnSheetGeometry) {
-    binderColumnSheetGeometry = new THREE.PlaneGeometry(BINDER_CELL_WIDTH, getBinderColumnSheetHeight(), 1, 1);
-    binderColumnSheetGeometry.userData.sharedBinderGeometry = true;
-  }
-  return binderColumnSheetGeometry;
-}
-
-function getBinderColumnGlossGeometry() {
-  if (!binderColumnGlossGeometry) {
-    binderColumnGlossGeometry = new THREE.PlaneGeometry(
-      BINDER_CELL_WIDTH * 0.92,
-      getBinderColumnSheetHeight() * 0.95,
-      1,
-      1,
-    );
-    binderColumnGlossGeometry.userData.sharedBinderGeometry = true;
-  }
-  return binderColumnGlossGeometry;
-}
-
-function getBinderVerticalSeamGeometry() {
-  if (!binderVerticalSeamGeometry) {
-    binderVerticalSeamGeometry = new THREE.PlaneGeometry(
-      0.014,
-      BINDER_PAGE_HEIGHT - BINDER_PAGE_VERTICAL_MARGIN * 1.4,
-      1,
-      1,
-    );
-    binderVerticalSeamGeometry.userData.sharedBinderGeometry = true;
-  }
-  return binderVerticalSeamGeometry;
-}
-
-function getBinderHorizontalSeamGeometry() {
-  if (!binderHorizontalSeamGeometry) {
-    binderHorizontalSeamGeometry = new THREE.PlaneGeometry(BINDER_CELL_WIDTH, 0.014, 1, 1);
-    binderHorizontalSeamGeometry.userData.sharedBinderGeometry = true;
-  }
-  return binderHorizontalSeamGeometry;
-}
-
 function warmBinderInteractionGeometry() {
   const geometries = [
     getBinderCardGeometry(),
     getBinderPocketBackingGeometry(),
-    getBinderColumnSheetGeometry(),
-    getBinderColumnGlossGeometry(),
-    getBinderVerticalSeamGeometry(),
-    getBinderHorizontalSeamGeometry(),
+    getBinderSleeveSurfaces().binding,
+    getBinderSleeveSurfaces().column,
+    getBinderSleeveSurfaces().skin,
     getBinderLoadingRingGeometry(),
   ];
 
   for (const geometry of geometries) {
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
     if (!geometry.boundingBox) geometry.computeBoundingBox();
-  }
-}
-
-function getBinderColumnSheetHeight() {
-  return BINDER_ROWS * BINDER_CELL_HEIGHT + (BINDER_ROWS - 1) * BINDER_GRID_GAP;
-}
-
-function addBinderPageSeams(group, columnPivots, seamMaterial) {
-  for (let column = 1; column < BINDER_COLUMNS; column += 1) {
-    const columnPivot = columnPivots[column];
-    const material = seamMaterial.clone();
-    material.opacity = BINDER_SEAM_REST_OPACITY;
-    const seam = new THREE.Mesh(getBinderVerticalSeamGeometry(), material);
-    seam.position.set(0, 0, 0.006);
-    seam.renderOrder = 20;
-    markBinderSheetLayer(seam, BINDER_SEAM_REST_OPACITY, BINDER_SEAM_ACTIVE_OPACITY);
-    columnPivot.group.add(seam);
-  }
-
-  for (let row = 1; row < BINDER_ROWS; row += 1) {
-    const y = BINDER_PAGE_HEIGHT / 2
-      - BINDER_PAGE_VERTICAL_MARGIN
-      - row * BINDER_CELL_HEIGHT
-      - (row - 0.5) * BINDER_GRID_GAP;
-
-    for (let column = 0; column < BINDER_COLUMNS; column += 1) {
-      const columnPivot = columnPivots[column] || columnPivots[0];
-      const material = seamMaterial.clone();
-      material.opacity = BINDER_SEAM_REST_OPACITY;
-      const seam = new THREE.Mesh(getBinderHorizontalSeamGeometry(), material);
-      seam.position.set(
-        BINDER_PAGE_INNER_MARGIN
-          + column * (BINDER_CELL_WIDTH + BINDER_GRID_GAP)
-          + BINDER_CELL_WIDTH / 2
-          - columnPivot.anchorX,
-        y,
-        0.006,
-      );
-      seam.renderOrder = 20;
-      markBinderSheetLayer(seam, BINDER_SEAM_REST_OPACITY, BINDER_SEAM_ACTIVE_OPACITY);
-      columnPivot.group.add(seam);
-    }
   }
 }
 
@@ -18059,19 +18028,10 @@ function createBinderCard(
   { textureLoaded = false } = {},
 ) {
   const hasCard = Number.isInteger(cardIndex);
-  const material = new THREE.MeshPhysicalMaterial({
-    map: texture,
-    roughness: 0.62,
-    roughnessMap: createPaperRoughnessTexture(),
-    metalness: 0.01,
-    clearcoat: 0.32,
-    clearcoatRoughness: 0.3,
-    transparent: true,
-    opacity: hasCard && !textureLoaded ? BINDER_CARD_PLACEHOLDER_OPACITY : 1,
-    depthTest: false,
-    depthWrite: false,
-    side: THREE.FrontSide,
-  });
+  // Use the same unlit sRGB art as the individual viewer. The separate
+  // sleeve surface supplies reflections without relighting the print.
+  const material = createCardFaceMaterial(texture);
+  if (hasCard && !textureLoaded) material.opacity = BINDER_CARD_PLACEHOLDER_OPACITY;
   const card = new THREE.Mesh(getBinderCardGeometry(), material);
   if (hasCard) {
     applyBinderCardAspectFit(card, CARDS[cardIndex], textureLoaded ? texture : null);
@@ -18671,8 +18631,8 @@ function ensureBinderPageWindow({
     binderPages.push(page);
   }
 
-  if (materials.plastic) materials.plastic.dispose();
-  if (materials.seam) materials.seam.dispose();
+  materials.plastic.dispose();
+  materials.strip.dispose();
   if (materials.pageBacking) materials.pageBacking.dispose();
   if (materials.pocketBacking) materials.pocketBacking.dispose();
 
@@ -18831,6 +18791,7 @@ function isBinderPositionVisible(position) {
 
 function clearBinderRoot() {
   if (!binderRoot) return;
+  if (binderTableShadows) binderTableShadows.mesh.visible = false;
   binderOuterFlipState = null;
   resetBinderOuterFlipTransform();
   resetEvilBinderTableSwap();
@@ -18886,6 +18847,7 @@ function disposeObject(object) {
   object.traverse((child) => {
     child.userData.showroomTitleTexture?.dispose();
     if (!child.isMesh) return;
+    if (child.isInstancedMesh) child.dispose();
     if (child.geometry && !child.geometry.userData?.sharedBinderGeometry) {
       child.geometry.dispose();
     }
@@ -23262,7 +23224,7 @@ function updateBinderAnimation(frameTime = performance.now()) {
   if (!turnActive && !tableViewActive && !cameraMoving && idleVisualActive && !fadeActive) {
     const animatedUpdated = updateAnimatedTextureRecords(animatedRecords);
     if (animatedUpdated || loadingRingActive || loadingRingChanged) {
-      binderRenderer.render(binderScene, binderCamera);
+      renderBinderFrame();
     }
     binderLastAnimationIdleOnly = true;
     return true;
@@ -23282,7 +23244,7 @@ function updateBinderAnimation(frameTime = performance.now()) {
     || loadingRingActive
     || loadingRingChanged
   ) {
-    binderRenderer.render(binderScene, binderCamera);
+    renderBinderFrame();
   }
   const keepAnimating = turnActive
     || tableViewActive
@@ -23318,29 +23280,30 @@ function updateBinderPageTransforms() {
   const isTurning = turnFraction > 0.001 && lowerTurn < binderPageCount;
   const activeIndex = isTurning ? lowerTurn : -1;
   const restingTurn = clamp(Math.round(turn), 0, binderPageCount);
-  const stackProgress = getBinderStackRestProgress(turnFraction, isTurning);
-  const activeTurnProgress = easeInOut(turnFraction);
+  // Reveal the right stack as the sheet lifts and shade the left as it
+  // lands. A reversed drag retraces the same two fades at every angle.
+  const focused = isBinderFocusView();
+  const rightProgress = THREE.MathUtils.smoothstep(turnFraction, 0, BINDER_STACK_FADE_SPAN);
+  const leftProgress = THREE.MathUtils.smoothstep(turnFraction, 1 - BINDER_STACK_FADE_SPAN, 1);
 
   for (const page of binderPages) {
     const rawTurn = clamp(turn - page.pageIndex, 0, 1);
     const easedTurn = easeInOut(rawTurn);
     const isActivePage = page.pageIndex === activeIndex;
+    const stackProgress = page.pageIndex < lowerTurn ? leftProgress : rightProgress;
     const restLayout = isTurning && !isActivePage
       ? getBlendedBinderRestLayout(page.pageIndex, lowerTurn, lowerTurn + 1, stackProgress)
       : getBinderRestPageLayout(page.pageIndex, restingTurn);
 
     page.group.rotation.y = -Math.PI * easedTurn;
 
-    const activeLift = Math.sin(rawTurn * Math.PI) * BINDER_ACTIVE_PAGE_LIFT;
-    const activeRestZ = THREE.MathUtils.lerp(BINDER_RIGHT_STACK_Z, BINDER_LEFT_STACK_Z, easedTurn);
-    let pageZ;
-    if (isActivePage) {
-      pageZ = activeRestZ + activeLift;
-    } else {
-      pageZ = restLayout.z;
-    }
-    page.group.position.x = 0;
-    page.group.position.z = pageZ;
+    // The ring itself provides the lift. Ease the stack offset to zero
+    // at the crown so the wire stays inside each opening mid-turn.
+    const turnActivity = Math.sin(rawTurn * Math.PI);
+    const filmActivity = turnActivity * turnActivity;
+    const restZ = THREE.MathUtils.lerp(BINDER_RIGHT_STACK_Z, BINDER_LEFT_STACK_Z, easedTurn);
+    page.group.position.z = BINDER_HINGE_Z
+      + (isActivePage ? restZ * (1 - turnActivity) : restLayout.z);
     setBinderPageRenderOrder(
       page,
       getBinderPageRenderOrder(
@@ -23352,39 +23315,17 @@ function updateBinderPageTransforms() {
       ),
       { activePage: isActivePage },
     );
-    const turnActivity = Math.sin(rawTurn * Math.PI);
-    const sheetVisibility = isActivePage
-      ? getBinderSheetVisibilityFactor({
-        isActivePage,
-        isLeftStack: restLayout.isLeftStack,
-        leftStackDepth: restLayout.leftStackDepth,
-        rightStackDepth: restLayout.rightStackDepth,
-        isGapRevealPage: restLayout.isGapRevealPage,
-        turnActivity,
-      })
-      : restLayout.sheetVisibility;
+    const exposure = isActivePage ? 1 : restLayout.exposure;
     const pageVisibility = isActivePage ? 1 : restLayout.pageVisibility;
-    const stickerCoverOpacity = getBinderPageStickerCoverOpacity({
-      pageIndex: page.pageIndex,
-      activeIndex,
-      activeTurnProgress,
-      isTurning,
-      isActivePage,
-      restLayout,
-    });
+    const sheetVisibility = focused ? exposure * THREE.MathUtils.lerp(0.68, 0.86, filmActivity) : exposure;
+    const stickerCoverOpacity = getBinderPageStickerCoverOpacity(exposure);
     page.group.visible = !binderOuterFlipState
       && !binderEvilTableSwapState
       && (isActivePage || pageVisibility > 0.001);
-    setBinderSheetOpacity(
-      page,
-      turnActivity,
-      sheetVisibility * pageVisibility,
-      pageVisibility,
-    );
+    setBinderSheetOpacity(page, filmActivity, sheetVisibility, pageVisibility);
     setBinderPageOpacity(page, pageVisibility, stickerCoverOpacity);
     applyBinderColumnBend(page, rawTurn);
   }
-  applyBinderTableCoverVisibility(binderTableViewProgress);
 }
 
 function getBinderRestPageLayout(pageIndex, restTurn) {
@@ -23397,6 +23338,7 @@ function getBinderRestPageLayout(pageIndex, restTurn) {
   const isLeftGapRevealPage = isLeftStack && pageIndex === currentTurn - 2;
   const isRightGapRevealPage = !isLeftStack && pageIndex === currentTurn + 1;
   const isGapRevealPage = isLeftGapRevealPage || isRightGapRevealPage;
+  const exposed = leftStackDepth === 0 && rightStackDepth === 0;
   let z;
 
   if (isLeftGapRevealPage) {
@@ -23415,16 +23357,10 @@ function getBinderRestPageLayout(pageIndex, restTurn) {
     rightStackDepth,
     isGapRevealPage,
     z,
-    pageVisibility: getBinderRestPageVisibility(
-      getBinderStackDepth({ isLeftStack, leftStackDepth, rightStackDepth })
-    ),
-    sheetVisibility: getBinderSheetVisibilityFactor({
-      isActivePage: false,
-      isLeftStack,
-      leftStackDepth,
-      rightStackDepth,
-      isGapRevealPage,
-    }),
+    // Keep a hint of the next cards in open pockets. Only the exposed
+    // sleeve contributes plastic, welds and punched edges to the stack.
+    pageVisibility: exposed ? 1 : isGapRevealPage ? BINDER_COVERED_PAGE_OPACITY : 0,
+    exposure: exposed ? 1 : 0,
   };
 }
 
@@ -23441,66 +23377,12 @@ function getBlendedBinderRestLayout(pageIndex, fromTurn, toTurn, progress) {
       endLayout.pageVisibility,
       progress,
     ),
-    sheetVisibility: THREE.MathUtils.lerp(
-      startLayout.sheetVisibility,
-      endLayout.sheetVisibility,
-      progress,
-    ),
+    exposure: THREE.MathUtils.lerp(startLayout.exposure, endLayout.exposure, progress),
   };
 }
 
-function getBinderStackDepth({ isLeftStack, leftStackDepth, rightStackDepth }) {
-  return isLeftStack ? leftStackDepth : rightStackDepth;
-}
-
-function getBinderPageStickerCoverOpacity({
-  pageIndex,
-  activeIndex,
-  activeTurnProgress,
-  isTurning,
-  isActivePage,
-  restLayout,
-}) {
-  if (isActivePage) return 1;
-  if (isTurning && pageIndex === activeIndex - 1) {
-    return THREE.MathUtils.lerp(1, CLEAR_BINDER_COVERED_STICKER_OPACITY, activeTurnProgress);
-  }
-  if (isTurning && pageIndex === activeIndex + 1) {
-    return THREE.MathUtils.lerp(CLEAR_BINDER_COVERED_STICKER_OPACITY, 1, activeTurnProgress);
-  }
-  return getBinderStackDepth(restLayout) === 0
-    ? 1
-    : CLEAR_BINDER_COVERED_STICKER_OPACITY;
-}
-
-function getBinderRestPageVisibility(depth) {
-  if (depth <= BINDER_VISIBLE_STACK_DEPTH) return 1;
-  if (depth >= BINDER_HIDDEN_STACK_DEPTH) return 0;
-
-  const progress = clamp(
-    (depth - BINDER_VISIBLE_STACK_DEPTH) / (BINDER_HIDDEN_STACK_DEPTH - BINDER_VISIBLE_STACK_DEPTH),
-    0,
-    1,
-  );
-  return Math.pow(1 - progress, BINDER_DEEP_PAGE_FADE_POWER);
-}
-
-function getBinderStackRestProgress(turnFraction, isTurning) {
-  if (!isTurning) return 0;
-
-  if (binderBendDirection >= 0) {
-    return easeInOut(clamp(
-      (turnFraction - BINDER_STACK_TRANSITION_START) / (1 - BINDER_STACK_TRANSITION_START),
-      0,
-      1,
-    ));
-  }
-
-  return 1 - easeInOut(clamp(
-    ((1 - BINDER_STACK_TRANSITION_START) - turnFraction) / (1 - BINDER_STACK_TRANSITION_START),
-    0,
-    1,
-  ));
+function getBinderPageStickerCoverOpacity(exposure) {
+  return THREE.MathUtils.lerp(CLEAR_BINDER_COVERED_STICKER_OPACITY, 1, exposure);
 }
 
 function applyBinderColumnBend(page, rawTurn) {
@@ -23542,70 +23424,29 @@ function applyBinderColumnBend(page, rawTurn) {
   if (outerPivot) outerPivot.rotation.y = flex.outer;
 }
 
-function getBinderStackCoverProgress({ pageIndex, activeIndex, easedTurn, isTurning, forwardTurn }) {
-  if (!isTurning || activeIndex < 0) return 0;
-  if (forwardTurn && pageIndex === activeIndex - 1) return easeInOut(clamp(easedTurn, 0, 1));
-  if (!forwardTurn && pageIndex === activeIndex + 1) return easeInOut(clamp(1 - easedTurn, 0, 1));
-  return 0;
-}
-
-function getBinderSheetVisibilityFactor({
-  isActivePage,
-  isLeftStack,
-  leftStackDepth,
-  rightStackDepth,
-  isGapRevealPage,
-  turnActivity = 0,
-  stackCoverProgress = 0,
-}) {
-  const focused = isBinderFocusView();
-  const currentPageFactor = focused ? 0.68 : 1;
-  if (stackCoverProgress > 0) {
-    return THREE.MathUtils.lerp(currentPageFactor, getBinderUnderlyingSheetVisibility(1, focused), stackCoverProgress);
-  }
-  if (isActivePage) {
-    return THREE.MathUtils.lerp(currentPageFactor, focused ? 0.86 : 1, easeInOut(clamp(turnActivity, 0, 1)));
-  }
-  if (isGapRevealPage) return focused ? 0.24 : 0.42;
-  if (isLeftStack) {
-    if (leftStackDepth === 0) return currentPageFactor;
-    return getBinderUnderlyingSheetVisibility(leftStackDepth, focused);
-  }
-  if (rightStackDepth === 0) return currentPageFactor;
-  return getBinderUnderlyingSheetVisibility(rightStackDepth, focused);
-}
-
-function getBinderUnderlyingSheetVisibility(depth, focused) {
-  const start = focused ? 0.24 : 0.42;
-  const falloff = focused ? 0.045 : 0.07;
-  const floor = focused ? 0.075 : 0.13;
-  return Math.max(floor, start - Math.max(0, depth - 1) * falloff);
-}
-
 function setBinderSheetOpacity(
   page,
-  turnActivity,
+  filmActivity,
   visibilityFactor = 1,
   pageVisibilityFactor = 1,
 ) {
-  const activity = easeInOut(clamp(turnActivity, 0, 1));
   const visibleOpacity = clamp(visibilityFactor, 0, 1);
   const pageOpacity = clamp(pageVisibilityFactor, 0, 1);
   for (const mesh of page.sheetMeshes || []) {
     const material = mesh.material;
     if (!material) continue;
+    if (mesh.userData.binderPocketFilm) material.uniforms.uTurn.value = filmActivity;
     const opacity = mesh.userData.clearBinderPageBacking
       ? CLEAR_BINDER_PAGE_OPACITY * pageOpacity
       : mesh.userData.clearBinderPocketBacking
         ? CLEAR_BINDER_POCKET_OPACITY * pageOpacity
         : visibleOpacity * THREE.MathUtils.lerp(
-        mesh.userData.restOpacity,
-        mesh.userData.activeOpacity,
-        activity,
-      );
-    if (Math.abs(material.opacity - opacity) > 0.0005) {
-      material.opacity = opacity;
-    }
+          mesh.userData.restOpacity,
+          mesh.userData.activeOpacity,
+          filmActivity,
+        );
+    mesh.visible = opacity > 0.0005;
+    material.opacity = opacity;
   }
 }
 
@@ -23673,7 +23514,7 @@ function getBinderCardRenderedOpacity(mesh, pageOpacity, now = performance.now()
     return pageOpacity;
   }
 
-  const progress = clamp((now - startedAt) / BINDER_CARD_LOAD_FADE_MS, 0, 1);
+  const progress = THREE.MathUtils.smoothstep(now - startedAt, 0, BINDER_CARD_LOAD_FADE_MS);
   if (progress >= 1) {
     mesh.userData.textureFadeComplete = true;
     return pageOpacity;
@@ -23685,7 +23526,7 @@ function getBinderCardRenderedOpacity(mesh, pageOpacity, now = performance.now()
   return THREE.MathUtils.lerp(
     Math.min(startOpacity, pageOpacity),
     pageOpacity,
-    easeInOutCubic(progress),
+    progress,
   );
 }
 
@@ -23721,8 +23562,8 @@ function getBinderBackRevealOpacity(mesh, pageOpacity, now = performance.now()) 
 
   const startedAt = coveringCard.userData.textureFadeStartedAt;
   if (!Number.isFinite(startedAt)) return 0;
-  const progress = clamp((now - startedAt) / BINDER_CARD_LOAD_FADE_MS, 0, 1);
-  return opacity * (1 - easeInOutCubic(progress));
+  const progress = THREE.MathUtils.smoothstep(now - startedAt, 0, BINDER_CARD_LOAD_FADE_MS);
+  return opacity * (1 - progress);
 }
 
 function getBinderLoadingCardOpacity(mesh, pageOpacity) {
@@ -23892,6 +23733,7 @@ function setBinderPageRenderOrder(page, baseOrder, { activePage = false } = {}) 
     const renderBase = activePage && (
       child.userData.binderCard
       || child.userData.binderBackCard
+      || child.userData.binderPocketFilm
       || child.userData.binderCardSticker
       || child.userData.clearBinderPocketBacking
     )
@@ -23954,11 +23796,17 @@ function updateBinderDefaultCameraFrame() {
 
   const width = binderLastWidth || els.binderPanel?.getBoundingClientRect().width || getAppViewportWidth() || 1;
   const height = binderLastHeight || els.binderPanel?.getBoundingClientRect().height || getAppViewportHeight() || 1;
-  const aspect = Math.max(width / Math.max(1, height), 0.1);
   const fov = THREE.MathUtils.degToRad(binderCamera.fov);
   const singlePage = isBinderSinglePageViewport(width, height) && !isBinderFocusView();
   const singlePageSide = singlePage ? getBinderSinglePageSide() : null;
   const centerX = singlePage ? getBinderSinglePageCenterX(singlePageSide) : 0;
+  const distance = getBinderCameraDistance(width, height, fov, singlePage);
+  binderDefaultCameraPosition.set(centerX, BINDER_CAMERA_Y, distance);
+  binderDefaultCameraLookAt.set(centerX, BINDER_CAMERA_Y, 0);
+}
+
+function getBinderCameraDistance(width, height, fov, singlePage) {
+  const aspect = Math.max(width / Math.max(1, height), 0.1);
   const fitHeight = BINDER_PAGE_HEIGHT + (
     singlePage
       ? (height < 640 ? 0.92 : 0.72)
@@ -23971,9 +23819,7 @@ function updateBinderDefaultCameraFrame() {
   );
   const distanceForHeight = fitHeight / (2 * Math.tan(fov / 2));
   const distanceForWidth = fitWidth / (2 * Math.tan(fov / 2) * aspect);
-  const distance = Math.max(distanceForHeight, distanceForWidth) + (singlePage ? 0.42 : 0.88);
-  binderDefaultCameraPosition.set(centerX, 0.24, distance);
-  binderDefaultCameraLookAt.set(centerX, 0.24, 0);
+  return Math.max(distanceForHeight, distanceForWidth) + (singlePage ? 0.42 : 0.88);
 }
 
 function getBinderFocusedMesh() {
@@ -24045,7 +23891,7 @@ function renderBinderSceneOnce({
   queueBinderTextureLoads(binderBuildToken, { includePreload });
   updateAnimatedTextureRecords(getBinderVisibleAnimatedTextureRecords());
   const loadingRingState = updateBinderLoadingRings();
-  binderRenderer.render(binderScene, binderCamera);
+  renderBinderFrame();
   if ((loadingRingState & 1) !== 0) startBinderRenderLoop();
 }
 
@@ -24101,9 +23947,9 @@ function resizeCardRenderer() {
 }
 
 function resizeBinderRenderer() {
-  if (!binderRenderer || !els.binderPanel || els.binderPanel.hidden) return;
+  if (!binderRenderer || !els.binderPanel || (els.binderPanel.hidden && !showroomPickupActive)) return;
 
-  const rect = els.binderPanel.getBoundingClientRect();
+  const rect = (showroomPickupActive ? els.binderCanvas : els.binderPanel).getBoundingClientRect();
   const width = Math.round(rect.width);
   const height = Math.round(rect.height);
   if (!width || !height) return;
@@ -24127,84 +23973,48 @@ function resizeBinderRenderer() {
   updateBinderPageControls();
 }
 
-function createBinderCoverMaterial(coverSettings = null, independent = false) {
-  const palette = independent ? { custom: false, base: BINDER_COVER_BASE_COLOR,
-    baseEmissive: BINDER_COVER_BASE_EMISSIVE } : coverSettings ? {
-    custom: coverSettings.baseColor !== BINDER_COVER_DEFAULT_COLOR_HEX,
-    base: coverSettings.baseColor !== BINDER_COVER_DEFAULT_COLOR_HEX
-      ? new THREE.Color(coverSettings.baseColor) : BINDER_COVER_BASE_COLOR,
-  } : getBinderCoverColorPalette();
-  const map = palette.custom
-    ? createBinderCustomCoverTexture()
-    : createBinderCoverTexture();
-  const colorFaithful = Boolean(coverSettings || (WALLET_ROUTE_ADDRESS && !independent));
-  const material = new THREE.MeshStandardMaterial({
+function createBinderCoverMaterial(coverSettings = null, showroomCollection = false) {
+  const palette = getBinderCoverColorPalette(coverSettings, showroomCollection);
+  const grain = getBinderCoverGrain();
+  const map = palette.custom ? grain.light : grain.dark;
+  const colorFaithful = Boolean(coverSettings || (WALLET_ROUTE_ADDRESS && !showroomCollection));
+  const showroom = showroomCollection || Boolean(coverSettings);
+  // Keep the same dye and mipmapped grain when the book is laid down.
+  const material = new THREE.MeshPhysicalMaterial({
+    specularIntensity: showroom ? 0.39 : 1,
+    specularIntensityMap: grain.normal,
     color: colorFaithful ? 0x000000 : palette.base,
     map,
-    roughness: 0.84,
+    roughness: 0.76,
     metalness: 0.015,
-    // Pebbled leatherette: the grain only shows where light rakes across it.
-    bumpMap: createBinderCoverGrainTexture(),
-    bumpScale: 1.1,
-    roughnessMap: createBinderCoverGrainTexture(),
-    emissive: colorFaithful ? palette.base : palette.baseEmissive,
+    normalMap: grain.normal,
+    normalScale: new THREE.Vector2(0.085, 0.085),
+    emissive: colorFaithful ? palette.base : BINDER_COVER_BASE_EMISSIVE,
     emissiveMap: colorFaithful ? map : null,
     emissiveIntensity: colorFaithful ? 1 : BINDER_COVER_BASE_EMISSIVE_INTENSITY,
   });
-  material.userData.binderColorFaithful = colorFaithful;
+  if (showroom && !palette.custom) material.specularColor.setRGB(1, 0.99, 0.91);
   return material;
 }
 
-function getBinderCoverColorPalette() {
-  const settings = normalizeBinderCoverSettings(walletRouteProfile?.cover);
-  const hasCustomColor = Boolean(
-    WALLET_ROUTE_ADDRESS
-    && settings.baseColor !== BINDER_COVER_DEFAULT_COLOR_HEX
-  );
-  const source = hasCustomColor ? settings.baseColor : BINDER_COVER_DEFAULT_COLOR_HEX;
-  if (source === binderCoverColorPaletteSource) {
-    return {
-      base: binderCoverCustomBaseColor,
-      table: binderCoverCustomTableColor,
-      baseEmissive: binderCoverCustomBaseEmissive,
-      tableEmissive: binderCoverCustomTableEmissive,
-      custom: binderCoverColorPaletteSource !== BINDER_COVER_DEFAULT_COLOR_HEX,
-    };
-  }
-
-  binderCoverColorPaletteSource = source;
-  if (hasCustomColor) {
-    binderCoverCustomBaseColor.set(source);
-    binderCoverCustomTableColor.copy(binderCoverCustomBaseColor);
-    binderCoverCustomBaseEmissive.copy(binderCoverCustomBaseColor).multiplyScalar(0.36);
-    binderCoverCustomTableEmissive.copy(binderCoverCustomBaseColor).multiplyScalar(0.26);
-  } else {
-    binderCoverCustomBaseColor.copy(BINDER_COVER_BASE_COLOR);
-    binderCoverCustomTableColor.copy(BINDER_COVER_TABLE_COLOR);
-    binderCoverCustomBaseEmissive.copy(BINDER_COVER_BASE_EMISSIVE);
-    binderCoverCustomTableEmissive.copy(BINDER_COVER_TABLE_EMISSIVE);
-  }
+function getBinderCoverColorPalette(coverSettings, showroomCollection) {
+  const settings = coverSettings || (WALLET_ROUTE_ADDRESS && !showroomCollection
+    ? normalizeBinderCoverSettings(walletRouteProfile?.cover)
+    : null);
+  const baseColor = settings?.baseColor || BINDER_COVER_DEFAULT_COLOR_HEX;
+  const custom = baseColor !== BINDER_COVER_DEFAULT_COLOR_HEX;
   return {
-    base: binderCoverCustomBaseColor,
-    table: binderCoverCustomTableColor,
-    baseEmissive: binderCoverCustomBaseEmissive,
-    tableEmissive: binderCoverCustomTableEmissive,
-    custom: hasCustomColor,
+    base: custom ? new THREE.Color(baseColor) : BINDER_COVER_BASE_COLOR,
+    custom,
   };
 }
 
-// A tiling pebble grain shared by every cover and spine. One channel layout
-// serves both uses: height for the bump map and (in green) roughness, so the
-// tops of the grain are a touch glossier than the creases between them.
-let binderCoverGrainTexture = null;
-function createBinderCoverGrainTexture() {
-  if (binderCoverGrainTexture) return binderCoverGrainTexture;
+// Bake shallow slopes, not screen-space derivatives of a height field. Mips
+// average the normals back toward flat as the viewer moves away from a cover.
+function getBinderCoverGrain() {
+  if (binderCoverGrain) return binderCoverGrain;
   const size = 256;
-  const surface = document.createElement("canvas");
-  surface.width = size;
-  surface.height = size;
-  const ctx = surface.getContext("2d");
-  const imageData = ctx.createImageData(size, size);
+  const height = new Float32Array(size * size);
   // Worley-style cells: distance to the nearest of a wrapped scatter of points.
   const cells = 22;
   const points = [];
@@ -24230,25 +24040,50 @@ function createBinderCoverGrainTexture() {
           nearest = Math.min(nearest, dx * dx + dy * dy);
         }
       }
-      const pebble = 1 - Math.min(1, Math.sqrt(nearest) / (cellSize * 0.78));
-      const height = Math.round(255 * (0.18 + 0.82 * Math.pow(pebble, 0.6)));
-      const index = (y * size + x) * 4;
-      imageData.data[index] = height;
-      imageData.data[index + 1] = 255 - Math.round(height * 0.2);
-      imageData.data[index + 2] = height;
-      imageData.data[index + 3] = 255;
+      const t = Math.max(0, 1 - nearest / (cellSize * cellSize * 0.88));
+      height[y * size + x] = t * t * (3 - 2 * t);
     }
   }
-  ctx.putImageData(imageData, 0, 0);
-  const texture = new THREE.CanvasTexture(surface);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(3.2, 3.2);
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.needsUpdate = true;
-  binderCoverGrainTexture = texture;
-  return binderCoverGrainTexture;
+
+  const normal = new Uint8Array(size * size * 4);
+  const dark = new Uint8Array(normal.length);
+  const light = new Uint8Array(normal.length);
+  const sample = (x, y) => height[((y + size) % size) * size + (x + size) % size];
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const i = (y * size + x) * 4;
+      const dx = sample(x - 1, y) - sample(x + 1, y);
+      const dy = sample(x, y - 1) - sample(x, y + 1);
+      normal[i] = Math.round(128 + 240 * dx);
+      normal[i + 1] = Math.round(128 + 240 * dy);
+      normal[i + 2] = 255;
+      const shade = Math.round(5 * sample(x, y) + 2 * random());
+      dark.fill(31 + shade, i, i + 3);
+      light.fill(242 + shade, i, i + 3);
+      // The covers read reflectivity from the normal texture's spare
+      // alpha channel, so the grain and its highlights share the same mips.
+      normal[i + 3] = Math.round(211 + 44 * sample(x, y));
+      dark[i + 3] = light[i + 3] = 255;
+    }
+  }
+  function tile(data, colorSpace) {
+    const texture = new THREE.DataTexture(data, size, size);
+    texture.colorSpace = colorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.setScalar(1.12);
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+    return texture;
+  }
+  binderCoverGrain = {
+    normal: tile(normal, THREE.NoColorSpace),
+    dark: tile(dark, THREE.SRGBColorSpace),
+    light: tile(light, THREE.SRGBColorSpace),
+  };
+  return binderCoverGrain;
 }
 
 let binderGutterShadowTexture = null;
@@ -24273,110 +24108,6 @@ function createBinderGutterShadowTexture() {
   return binderGutterShadowTexture;
 }
 
-let binderTableShadowTexture = null;
-function createBinderTableShadowTexture() {
-  if (binderTableShadowTexture) return binderTableShadowTexture;
-  const size = 256;
-  const surface = document.createElement("canvas");
-  surface.width = size;
-  surface.height = size;
-  const ctx = surface.getContext("2d");
-  // Alpha from the distance to an inset slab: dense under the cover's edge,
-  // then a long soft tail. Written per pixel so every browser agrees.
-  const imageData = ctx.createImageData(size, size);
-  const inset = 44;
-  const half = size / 2 - inset;
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const dx = Math.max(0, Math.abs(x + 0.5 - size / 2) - half);
-      const dy = Math.max(0, Math.abs(y + 0.5 - size / 2) - half);
-      const distance = Math.hypot(dx, dy) / inset;
-      const tail = Math.max(0, 1 - distance);
-      const alpha = 0.55 * tail * tail + 0.45 * Math.pow(Math.max(0, 1 - distance * 3.2), 2);
-      const index = (y * size + x) * 4;
-      imageData.data[index] = 255;
-      imageData.data[index + 1] = 255;
-      imageData.data[index + 2] = 255;
-      imageData.data[index + 3] = Math.round(255 * alpha);
-    }
-  }
-  ctx.putImageData(imageData, 0, 0);
-  binderTableShadowTexture = new THREE.CanvasTexture(surface);
-  return binderTableShadowTexture;
-}
-
-function createBinderCoverTexture() {
-  if (binderCoverTexture) return binderCoverTexture;
-
-  const size = 256;
-  const surface = document.createElement("canvas");
-  surface.width = size;
-  surface.height = size;
-  const ctx = surface.getContext("2d");
-  const imageData = ctx.createImageData(size, size);
-  let seed = 0x8d4f3b21;
-
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      const index = (y * size + x) * 4;
-      const grain = (seed >>> 24) % 34;
-      const weave = x % 9 === 0 || y % 11 === 0 ? 10 : 0;
-      const value = 14 + grain + weave;
-      imageData.data[index] = value;
-      imageData.data[index + 1] = value;
-      imageData.data[index + 2] = value;
-      imageData.data[index + 3] = 255;
-    }
-  }
-
-  ctx.putImageData(imageData, 0, 0);
-  const texture = new THREE.CanvasTexture(surface);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(3.2, 3.2);
-  texture.needsUpdate = true;
-  binderCoverTexture = texture;
-  return binderCoverTexture;
-}
-
-function createBinderCustomCoverTexture() {
-  if (binderCustomCoverTexture) return binderCustomCoverTexture;
-
-  const size = 256;
-  const surface = document.createElement("canvas");
-  surface.width = size;
-  surface.height = size;
-  const ctx = surface.getContext("2d");
-  const imageData = ctx.createImageData(size, size);
-  let seed = 0x8d4f3b21;
-
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      const index = (y * size + x) * 4;
-      const grain = (seed >>> 24) % 14;
-      const weave = x % 9 === 0 || y % 11 === 0 ? 4 : 0;
-      const value = Math.min(255, 238 + grain + weave);
-      imageData.data[index] = value;
-      imageData.data[index + 1] = value;
-      imageData.data[index + 2] = value;
-      imageData.data[index + 3] = 255;
-    }
-  }
-
-  ctx.putImageData(imageData, 0, 0);
-  const texture = new THREE.CanvasTexture(surface);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(3.2, 3.2);
-  texture.needsUpdate = true;
-  binderCustomCoverTexture = texture;
-  return binderCustomCoverTexture;
-}
-
 function createBinderIntroNoteTexture(coverWidth = 1, coverHeight = 1) {
   if (binderIntroNoteTexture) {
     return {
@@ -24397,7 +24128,7 @@ function createBinderIntroNoteTexture(coverWidth = 1, coverHeight = 1) {
   const noteBounds = drawBinderIntroNoteSurface(ctx);
 
   const texture = new THREE.CanvasTexture(surface);
-  configureDisplayTexture(texture);
+  configureDisplayTexture(texture, { mipmaps: true });
   texture.userData.linkBounds = noteBounds.linkBounds;
   texture.userData.focusBounds = noteBounds.focusBounds;
   texture.userData.surfaceContext = ctx;
@@ -24942,39 +24673,6 @@ function drawCenteredBinderIntroText(ctx, text, x, y, maxWidth, fontSize, fontSt
   ctx.fillText(text, x, y);
 }
 
-function createBinderSleeveFrostTexture() {
-  if (binderSleeveFrostTexture) return binderSleeveFrostTexture;
-
-  const size = 256;
-  const surface = document.createElement("canvas");
-  surface.width = size;
-  surface.height = size;
-  const ctx = surface.getContext("2d");
-  const imageData = ctx.createImageData(size, size);
-  let seed = 0xa5847c31;
-
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      const index = (y * size + x) * 4;
-      const cloudy = 218 + ((seed >>> 24) % 34);
-      imageData.data[index] = cloudy;
-      imageData.data[index + 1] = cloudy;
-      imageData.data[index + 2] = cloudy;
-      imageData.data[index + 3] = 255;
-    }
-  }
-
-  ctx.putImageData(imageData, 0, 0);
-  const texture = new THREE.CanvasTexture(surface);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(2.8, 3.6);
-  texture.needsUpdate = true;
-  binderSleeveFrostTexture = texture;
-  return binderSleeveFrostTexture;
-}
 
 function getBinderPlaceholderTexture() {
   if (binderPlaceholderTexture) return binderPlaceholderTexture;
@@ -24998,33 +24696,6 @@ function getBinderPlaceholderTexture() {
   binderPlaceholderTexture = new THREE.CanvasTexture(surface);
   configureDisplayTexture(binderPlaceholderTexture);
   return binderPlaceholderTexture;
-}
-
-function createPaperRoughnessTexture() {
-  if (paperRoughnessTexture) return paperRoughnessTexture;
-
-  const size = 256;
-  const surface = document.createElement("canvas");
-  surface.width = size;
-  surface.height = Math.round(size * 1.4);
-  const ctx = surface.getContext("2d");
-  const imageData = ctx.createImageData(surface.width, surface.height);
-  let seed = 0x2c6fe96d;
-
-  for (let i = 0; i < imageData.data.length; i += 4) {
-    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-    const value = 178 + ((seed >>> 24) % 58);
-    imageData.data[i] = value;
-    imageData.data[i + 1] = value;
-    imageData.data[i + 2] = value;
-    imageData.data[i + 3] = 255;
-  }
-
-  ctx.putImageData(imageData, 0, 0);
-  const texture = new THREE.CanvasTexture(surface);
-  configureDisplayTexture(texture, { colorSpace: THREE.NoColorSpace });
-  paperRoughnessTexture = texture;
-  return paperRoughnessTexture;
 }
 
 function normalizeWheelDelta(delta, event) {
@@ -26318,16 +25989,18 @@ function createRoundedCoreGeometry(width, height, depth, radius) {
 }
 
 function createBinderCoverPanelGeometry(width, height, depth, radius, side) {
+  const bevel = 0.022;
   const geometry = new THREE.ExtrudeGeometry(
-    createBinderCoverPanelShape(width, height, radius, side),
+    createBinderCoverPanelShape(width - 2 * bevel, height - 2 * bevel, radius - bevel, side),
     {
-      depth,
-      bevelEnabled: false,
-      curveSegments: 18,
+      depth: depth - 2 * bevel,
+      bevelThickness: bevel,
+      bevelSize: bevel,
+      bevelSegments: 3,
+      curveSegments: 10,
     },
   );
-  geometry.translate(0, 0, -depth / 2);
-  geometry.computeVertexNormals();
+  geometry.translate(0, 0, bevel - depth / 2);
   return geometry;
 }
 

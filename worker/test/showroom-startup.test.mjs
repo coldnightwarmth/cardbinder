@@ -30,3 +30,23 @@ test('background gallery refreshes and animation requests do not construct hidde
  vm.runInContext(section('function startBinderRenderLoop() {','\nfunction '),context);
  assert.doesNotThrow(()=>context.renderGallery());assert.doesNotThrow(()=>context.startBinderRenderLoop());
 });
+
+test('first showroom paint includes all collection covers without waiting for the directory or exhibits',async()=>{
+ const room=readFileSync(new URL('../../showroom.js',import.meta.url),'utf8');
+ const start=room.indexOf('  for(const entry of bridge.collections)');
+ const end=room.indexOf('  return { releaseBinderToHand',start);
+ assert.ok(start>0 && end>start);
+ const events=[],frames=[];
+ const context=vm.createContext({
+  bridge:{collections:['a','b','c']},addBinder:id=>events.push(id),endZ:0,sceneDirty:true,tables:[],
+  portal:{place(){},prepare:async()=>events.push('portal')},renderShowroom:()=>events.push('paint'),
+  refresh:()=>{events.push('directory');return new Promise(()=>{});},
+  requestAnimationFrame:fn=>frames.push(fn),setInterval(){},
+  addClearDisplay:()=>events.push('clear'),addReflectionDisplay:()=>events.push('reflection'),
+  addValkyrieDisplay:()=>events.push('valkyrie'),addPackDisplay:()=>events.push('pack'),
+ });
+ vm.runInContext(room.slice(start,end),context);
+ assert.deepEqual(events,['a','b','c','paint','directory']);
+ frames.shift()();
+ assert.deepEqual(events.slice(5),['portal','clear','reflection','valkyrie','pack']);
+});
