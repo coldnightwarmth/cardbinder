@@ -66,3 +66,21 @@ fronts and JSON on retries. Rebuild the packed traits with
 `node scripts/build-browser-traits.mjs` and regenerate both Worker catalogs.
 Use the preview pipeline above after committing any new fronts. Normal pulls and
 redemptions are picked up by the wallet API without rebuilding these files.
+
+## Display previews and avatar packs
+
+Run these builders from the repository root after installing this directory's
+dependencies. Commit generated maps and images together. Full-size artwork and
+avatar geometry stay in their original locations.
+
+- `node scripts/card-previews/views.mjs` builds the Clear and portrait thumbnails.
+  Set `CLEAR_SOURCE_DIR` to a local copy of the CDN's `clean_dark` folder to
+  reuse the originals offline.
+- `node scripts/card-previews/avatar-parts.mjs` indexes the optimized GLB files
+  after changing either character's wardrobe packs.
+- `node scripts/card-previews/wardrobe.mjs http://localhost:8000/drifmaker/`
+  uses a locally served copy of the site and the editor's thumbnail renderer.
+  For this optional step, install Playwright in this directory with
+  `npm install --no-save --package-lock=false playwright` and run
+  `npx playwright install chromium`. Bump the wardrobe JSON version in
+  `drifmaker.js` when replacing the files.

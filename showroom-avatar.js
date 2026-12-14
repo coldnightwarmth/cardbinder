@@ -5,22 +5,55 @@ import {mergeAvatarParts} from './showroom-avatar-parts.mjs?v=1';
 import {createAvatarAppearance} from './drifmaker-avatar.mjs?v=24';
 import {normalizePose,normalizePoseTime} from './drifmaker-poses.mjs?v=5';
 import {characterId,normalizeAppearance} from './drifmaker-config.mjs?v=23';
+import {AVATAR_PACKS} from './avatar-parts-index.mjs?v=1';
+
 const assets=new Map();
-function asset(character='drifella'){
- if(!assets.has(character))assets.set(character,(async()=>{
-  // The character files are Draco-compressed copies of the Blender exports
-  // (scripts/showroom-assets/compress-avatars.mjs): same nodes, names, rig and
-  // clips at roughly a fifth of the size (Drifella 67 MB -> 13 MB, Drilady 129 MB -> 16 MB).
+const versions={
+ 'drifella-customizable':16,'drifella-collection-wave':1,
+ 'drilady-base':8,'drilady-archive':3,'drilady-collection-wave':2,'drilady-bunny-study':1,
+};
+
+function loadAvatarFile(name) {
+ if(!assets.has(name)){
   const draco=new DRACOLoader().setDecoderPath(new URL('./vendor/draco/r165/',import.meta.url).href);
-  const loader=new GLTFLoader().setDRACOLoader(draco),load=path=>loader.loadAsync(new URL(path,import.meta.url).href);
-  const paths=character==='drilady'
-   ? ['./assets/models/avatars-optimized/drilady-base.glb?v=8','./assets/models/avatars-optimized/drilady-archive.glb?v=3','./assets/models/avatars-optimized/drilady-collection-wave.glb?v=2','./assets/models/avatars-optimized/drilady-bunny-study.glb?v=1']
-   : ['./assets/models/avatars-optimized/drifella-customizable.glb?v=16','./assets/models/avatars-optimized/drifella-collection-wave.glb?v=1'];
-  const [base,...packs]=await Promise.all(paths.map(load));draco.dispose();
-  for(const pack of packs)mergeAvatarParts(base.scene,pack.scene);
-  return base;
- })().catch(error=>{assets.delete(character);throw error;}));
- return assets.get(character);
+  const loader=new GLTFLoader().setDRACOLoader(draco);
+  const url=new URL('./assets/models/avatars-optimized/'+name+'.glb?v='+versions[name],import.meta.url);
+  assets.set(name,loader.loadAsync(url.href).catch(error=>{
+   assets.delete(name);
+   throw error;
+  }).finally(()=>draco.dispose()));
+ }
+ return assets.get(name);
+}
+
+function requiredPacks(character,appearance) {
+ const index=AVATAR_PACKS[character];
+ return new Set(Object.entries(appearance).map(([category,id])=>index[category+':'+id]).filter(Boolean));
+}
+
+// Merge each downloaded pack into the shared template once. Existing visitors
+// keep their independent clones until their requested look is fully prepared.
+const installed=new WeakMap();
+async function asset(character,appearance){
+ const required=requiredPacks(character,appearance);
+ const [base,...packs]=await Promise.all([
+  loadAvatarFile(character==='drilady'?'drilady-base':'drifella-customizable'),
+  ...Array.from(required,id=>loadAvatarFile(character+'-'+id)),
+ ]);
+ if(!installed.has(base))installed.set(base,new Set());
+ const loaded=installed.get(base);
+ let i=0;
+ for(const id of required){
+  const pack=packs[i++];
+  if(loaded.has(id))continue;
+  mergeAvatarParts(base.scene,pack.scene);
+  loaded.add(id);
+ }
+ // Snapshot which parts are present in this clone, even if the shared
+ // template gains additional parts later.
+ const available=new Set(loaded);
+ return {scene:base.scene,animations:base.animations,
+  supports:look=>Array.from(requiredPacks(character,look)).every(id=>available.has(id))};
 }
 // Geometry and textures are shared; each visitor owns their bones and any
 // recolored materials. Wardrobe pieces on the same skin reuse that visitor's skeleton.
@@ -62,7 +95,7 @@ export function createAvatarLookPose(model){
  };
 }
 async function createCharacterAvatar({appearance}={}){
- const gltf=await asset(characterId(appearance)),model=cloneAvatar(gltf.scene);model.name='showroom-player-character';model.scale.setScalar(.75);model.position.y=-1.65;model.rotation.y=Math.PI;
+ const gltf=await asset(characterId(appearance),appearance),model=cloneAvatar(gltf.scene);model.name='showroom-player-character';model.scale.setScalar(.75);model.position.y=-1.65;model.rotation.y=Math.PI;
  const wardrobe=createAvatarAppearance(model,appearance);
  const mixer=new THREE.AnimationMixer(model),actions=new Map(gltf.animations.map(clip=>[clip.name,mixer.clipAction(clip)]));
  const socket=model.getObjectByName('CardSocketR')||model.getObjectByName('CardSocket.R');
@@ -77,7 +110,7 @@ async function createCharacterAvatar({appearance}={}){
   staticHold=freeze&&holding;
   if(!selectedPose){speed=0;moving=false;holdBlend=0;walkBlend=0;for(const action of actions.values())action.time=0;}
  }
- return {model,socket,setPose,get pose(){return selectedPose;},get appearance(){return wardrobe.appearance;},async setAppearance(value){return wardrobe.setAppearance(value);},get handPitch(){return handPitch;},update(dt,velocity,holding,pitch=0,locomotion={}){
+ return {model,socket,supports:gltf.supports,setPose,get pose(){return selectedPose;},get appearance(){return wardrobe.appearance;},async setAppearance(value){return wardrobe.setAppearance(value);},get handPitch(){return handPitch;},update(dt,velocity,holding,pitch=0,locomotion={}){
   look.restore();wardrobe.restoreHeadScale();
   if(Object.hasOwn(locomotion,'emote')){selectedPose=normalizePose(locomotion.emote);poseTime=normalizePoseTime(locomotion.emoteTime);}
   else if(selectedPose&&!staticPose)poseTime=normalizePoseTime(poseTime+Math.max(0,dt));
@@ -122,7 +155,7 @@ export async function createShowroomAvatar({appearance}={}){
   async setAppearance(value){
    if(disposed)throw Error('This character has been disposed.');
    const clean=normalizeAppearance(value),version=++revision;
-   if(characterId(clean)===characterId(active.appearance)){const result=await active.setAppearance(clean);model.userData.appearance=result;return result;}
+   if(characterId(clean)===characterId(active.appearance)&&(!active.supports||active.supports(clean))){const result=await active.setAppearance(clean);model.userData.appearance=result;return result;}
    const next=await createCharacterAvatar({appearance:clean});
    if(disposed||version!==revision){next.dispose();return active.appearance;}
    active.dispose();active=next;attach(next);next.setPose(pose,poseOptions);next.update(...lastUpdate);return next.appearance;

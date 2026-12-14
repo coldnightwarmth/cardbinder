@@ -1,7 +1,7 @@
 import {eyeAboveFeet} from './showroom-locomotion.mjs?v=3';
 import {chatAnchor,chatVisibleThroughDoor} from './showroom-chat-projection.mjs';
 import {createChatBubble} from './showroom-chat.js?v=5';
-import {createShowroomAvatar} from './showroom-avatar.js?v=42';
+import {createShowroomAvatar} from './showroom-avatar.js?v=43';
 import {appearanceKey,loadAppearance,normalizeAppearance,subscribeAppearance} from './drifmaker-config.mjs?v=23';
 import {createPoseBuffer,remoteHandPose} from './showroom-motion.mjs?v=6';
 import * as THREE from 'three';
@@ -69,7 +69,7 @@ export function createShowroomMultiplayer({local=false,scene,room,camera,portal,
  const network=connectShowroom({url:location.hostname==='localhost'&&local?'ws://localhost:8788/connect':'wss://cards-art-showroom.meinong.workers.dev/connect',onState:m=>{lastSnapshot=m;void refresh(m).catch(error=>{console.warn(error);clearTimeout(retryTimer);retryTimer=setTimeout(()=>{if(lastSnapshot)void refresh(lastSnapshot).catch(console.warn);},2000);});},onChat:m=>{if(m.id===network.id){onOwnChat?.(m.text);return;}onOtherChat?.(m.text);const p=peers.get(m.id);if(!p)return;p.bubble?.dispose();p.bubble=createChatBubble(m.text);p.bubbleExpires=m.expiresAt;onDirty();},onPose:m=>{if(m.type==='leave')remove(m.id);else pose(m.id,m.pose,m.time);onDirty();},onStatus:status=>{if(status==='Online')lastPose='';}});
  columns.setNetwork(network);
  return {network,setHand(value){hand=value;hand.setNetwork(network);if(state)void hand.syncShared(state,network.id,bridge.resolveSharedCard);},
- update(now,{speechVisible=true,typing=false}={}){if(now-lastSent>=1000/15){const p={x:+camera.position.x.toFixed(3),y:+camera.position.y.toFixed(3),z:+camera.position.z.toFixed(3),yaw:+camera.rotation.y.toFixed(3),pitch:+camera.rotation.x.toFixed(3),room:portal.inside?'cube':'showroom',crouch:+(camera.userData.locomotion?.crouch||0).toFixed(3),jumpTime:+(camera.userData.locomotion?.jumpTime??-1).toFixed(3),emote:normalizePose(camera.userData.pose?.emote),emoteTime:normalizePoseTime(camera.userData.pose?.emoteTime),typing:Boolean(typing),presentedCard:hand?.presentedCardId||null,appearance};const serialized=JSON.stringify(p);if(serialized!==lastPose)settlePackets=3;if(serialized!==lastPose||settlePackets>0){network.send({type:'pose',pose:p});if(serialized===lastPose)settlePackets--;lastPose=serialized;}lastSent=now;}
+ update(now,{speechVisible=true,typing=false,view=camera}={}){if(now-lastSent>=1000/15){const p={x:+view.position.x.toFixed(3),y:+view.position.y.toFixed(3),z:+view.position.z.toFixed(3),yaw:+view.rotation.y.toFixed(3),pitch:+view.rotation.x.toFixed(3),room:portal.inside?'cube':'showroom',crouch:+(camera.userData.locomotion?.crouch||0).toFixed(3),jumpTime:+(camera.userData.locomotion?.jumpTime??-1).toFixed(3),emote:normalizePose(camera.userData.pose?.emote),emoteTime:normalizePoseTime(camera.userData.pose?.emoteTime),typing:Boolean(typing),presentedCard:hand?.presentedCardId||null,appearance};const serialized=JSON.stringify(p);if(serialized!==lastPose)settlePackets=3;if(serialized!==lastPose||settlePackets>0){network.send({type:'pose',pose:p});if(serialized===lastPose)settlePackets--;lastPose=serialized;}lastSent=now;}
  for(const [id,p] of peers){if(p.bubble&&network.now()>=p.bubbleExpires){p.bubble.dispose();p.bubble=null;}const sample=p.motion.sample(now);if(!sample)continue;
   const dt=Math.min(.1,Math.max(0,(now-(p.lastUpdate||now))/1000));p.lastUpdate=now;
   const velocity=p.previous&&dt>0?Math.hypot(sample.x-p.previous.x,sample.z-p.previous.z)/dt:0;p.previous=sample;

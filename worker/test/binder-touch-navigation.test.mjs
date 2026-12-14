@@ -24,7 +24,7 @@ function navigation({ touch = true, evil = false } = {}) {
     binderLastOpenTap: null,
     clamp: (n, low, high) => Math.max(low, Math.min(high, n)),
     usesEvilBinderPresentation: () => evil,
-    isBinderSinglePageView: () => true,
+    isBinderSinglePageView: () => true, waitForColdBinderTurn: () => false,
     isTouchLikePointer: event => event.pointerType === 'touch',
     updateBinderPageControls() {}, startBinderRenderLoop() {}, updateBinderAnimation() {},
     markBinderInteractionActive() {}, beginBinderOuterFlip() {},

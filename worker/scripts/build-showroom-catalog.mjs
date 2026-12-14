@@ -19,6 +19,6 @@ const {CARD_NFT_2_TRAITS}=await import(new URL('cardnft2-traits.js',root));
 if(CARD_NFT_2S.length!==CARD_NFT_2_TRAITS.length)throw Error('Card NFT 2 trait catalog is out of sync');
 const mosaics=CARD_NFT_2S.filter((card,index)=>CARD_NFT_2_TRAITS[index].entries.some(entry=>
  entry.category.toLowerCase()==='rarity'&&entry.value.toLowerCase()==='pixel mosaic')).map(card=>card.stableId);
-await writeFile(new URL('../src/showroom-ritual-catalog.js',import.meta.url),
+await writeFile(new URL('../../showroom-ritual-catalog.mjs',import.meta.url),
  `// Generated from collection titles and Rarity metadata by scripts/build-showroom-catalog.mjs.\nexport const DRIFELLA_IDS=new Set(${JSON.stringify(drifellas)});\nexport const PIXEL_MOSAIC_IDS=new Set(${JSON.stringify(mosaics)});\n`);
 console.log(`Ritual catalog: ${drifellas.length} Drifellas, ${mosaics.length} Pixel Mosaic cards`);

@@ -1,4 +1,4 @@
-import { createShowroomHandState } from './showroom-hand-state.mjs?v=2';
+import { createShowroomHandState } from './showroom-hand-state.mjs?v=3';
 
 export function createShowroomHand(adapter) {
   const state = createShowroomHandState();
@@ -62,8 +62,8 @@ export function createShowroomHand(adapter) {
     if(!available().some(card=>card.key===presentedKey))presentedKey=null;
     button.setAttribute('aria-label', state.selected ? 'Put card back in its binder' : 'Take card into your hand');
     button.title = button.getAttribute('aria-label');
-    button.disabled = busy || !adapter.currentCard() || (!state.selected && adapter.unavailable?.());
-    document.querySelector('#cardBinderReturnButton').setAttribute('aria-label', state.selected ? 'Return card to your hand' : 'Back to binder position');
+    button.disabled = busy || adapter.transitioning() || !adapter.currentCard() || (!state.selected && adapter.unavailable?.());
+    document.querySelector('#cardBinderReturnButton').setAttribute('aria-label', state.selected ? 'Return card to your hand' : adapter.inCase?.() ? 'Back to trade case' : 'Back to binder position');
     document.body.classList.toggle('showroom-hand-interactive', !document.pointerLockElement);
     document.body.classList.toggle('showroom-hand-view', Boolean(state.selected));
     tray.hidden = available().length === 0;
@@ -92,11 +92,22 @@ export function createShowroomHand(adapter) {
     });
   }
 
+  let errorTimer;
+  function showError(error) {
+    console.warn(error);
+    announcement.textContent = error.message === 'Your hand is full'
+      ? 'Your hand is full. Return a card first.' : 'Could not move this card. Please try again.';
+    announcement.classList.add('is-error');
+    clearTimeout(errorTimer);
+    errorTimer = setTimeout(() => announcement.classList.remove('is-error'), 3200);
+  }
+
   async function run(action) {
     if (busy || adapter.transitioning()) return;
+    announcement.classList.remove('is-error');
     busy = true; adapter.controlsDisabled(true); refresh();
     try { await action(); }
-    catch (error) { announcement.textContent = 'Could not move this card. Please try again.'; console.warn(error); }
+    catch (error) { showError(error); }
     finally {
       busy = false; document.body.classList.remove('showroom-hand-transfer');
       adapter.controlsDisabled(false); refresh();
@@ -117,11 +128,59 @@ export function createShowroomHand(adapter) {
     } finally { image.remove(); }
   }
 
+  // A wallet entry may include cover data. The room only needs its address.
+  function borrow(card, origin) {
+    const source = origin.walletAddress ? { walletAddress: origin.walletAddress } : { collectionId: origin.collectionId };
+    return network.action({ type: 'borrow', card: { stableId: card.stableId, origin: source } });
+  }
+  // Selection and the reconnect pass can both request the same borrow.
+  const sharing = new WeakMap();
+  function ensureShared(card) {
+    if (sharing.has(card)) return sharing.get(card);
+    if (card.sharedId) return Promise.resolve(card.sharedId);
+    const pending = borrow(card, card.origin).then(async shared => {
+      card.sharedId = shared.id;
+      // The server spaces actions from the same player by at least 100ms.
+      await new Promise(resolve => setTimeout(resolve, 125));
+      return shared.id;
+    }).finally(() => sharing.delete(card));
+    sharing.set(card, pending);
+    return pending;
+  }
+  const pendingReturns = new Set();
+  async function release(card) {
+    if (!card.sharedId) return;
+    if (!network?.online) pendingReturns.add(card.sharedId);
+    else await network.action({ type: 'return', id: card.sharedId });
+  }
+  // Keep the hand usable when the room is disconnected. Reconcile local
+  // changes against the first fresh snapshot, respecting the room rate limit.
+  let syncing = false;
+  async function syncLocal(player) {
+    if (syncing || !network?.online) return;
+    syncing = true;
+    try {
+      for (const id of pendingReturns) {
+        if (network.room?.cards[id]?.holder === player) {
+          await network.action({ type: 'return', id });
+          await new Promise(resolve => setTimeout(resolve, 125));
+        }
+        pendingReturns.delete(id);
+      }
+      for (const card of state.cards) {
+        if (card.sharedId || !state.cards.includes(card)) continue;
+        await ensureShared(card);
+      }
+    } catch (error) { console.warn('Hand sync interrupted', error); }
+    finally { syncing = false; }
+  }
+
   async function take() {
     const card = adapter.currentCard(), origin = adapter.binder();
     if (!card || !origin || adapter.unavailable?.() || state.has(origin, card.stableId)) return;
     const from = adapter.cardRect();
-    const shared=network?await network.action({type:"borrow",card:{stableId:card.stableId,origin}}):null;
+    if (available().length >= 24) throw new Error('Your hand is full');
+    const shared = network?.online ? await borrow(card, origin) : null;
     const held = state.add(origin, {...card,...(shared?{sharedId:shared.id}: {})}); refresh();
     document.body.classList.add('showroom-hand-transfer');
     const node = nodes.get(held.key), to = node.getBoundingClientRect();
@@ -165,7 +224,8 @@ export function createShowroomHand(adapter) {
     document.body.classList.add('showroom-hand-transfer');
     await Promise.all([adapter.close(), fly(card, from,
       { left: innerWidth / 2 - 15, top: innerHeight * .6, width: 30, height: 42 }, true)]);
-    if(network && card.sharedId)await network.action({type:"return",id:card.sharedId});
+    state.select(null);
+    await release(card);
     state.remove(card.key); adapter.slotsChanged();
     announcement.textContent = `${card.title} returned to its binder.`;
   }
@@ -200,7 +260,7 @@ export function createShowroomHand(adapter) {
     finished.node.style.visibility = 'hidden';
     try {
       await fly(finished.card, from, from, true);
-      if(network && finished.card.sharedId)await network.action({type:"return",id:finished.card.sharedId});
+      await release(finished.card);
       state.remove(finished.card.key); adapter.slotsChanged();
       announcement.textContent = `${finished.card.title} returned to its binder.`;
     } finally { finished.node.style.visibility = ''; }
@@ -229,9 +289,10 @@ export function createShowroomHand(adapter) {
   refresh();
   return {
     setNetwork(value){network=value;},
+    ensureShared,
     async syncShared(room,player,resolve) {
       const token=++syncEpoch;
-      const wanted=Object.values(room.cards).filter(card=>card.holder===player || card.borrower===player);
+      const wanted=Object.values(room.cards).filter(card=>!pendingReturns.has(card.id) && (card.holder===player || card.borrower===player));
       for(const card of state.cards)if(card.sharedId&&!wanted.some(c=>c.id===card.sharedId)){
         if(state.selected?.key===card.key){state.select(null);await adapter.close();}
         state.remove(card.key);placed.delete(card.key);
@@ -243,6 +304,7 @@ export function createShowroomHand(adapter) {
         if(card.holder===player)placed.delete(existing.key);else placed.add(existing.key);
       }
       adapter.slotsChanged();refresh();
+      void syncLocal(player);
     },
     get viewing() { return state.selected; },
     get presentedCardId() {return available().find(card=>card.key===presentedKey)?.sharedId||null;},
@@ -253,7 +315,11 @@ export function createShowroomHand(adapter) {
     choose(place,cancel,resume){if(busy)return;presentedKey=null;announcement.textContent='Choose a card from your hand to place on the column.';choice={place,cancel,resume,resumed:false};document.body.classList.add('showroom-hand-choosing');refresh();},
     restore(key){placed.delete(key);refresh();},
     returnToBinders(keys){
-      for(const key of keys)if(placed.has(key)){placed.delete(key);state.remove(key);}
+      for(const key of keys)if(placed.has(key)){
+        placed.delete(key);
+        const card=state.remove(key);
+        if(card?.sharedId)pendingReturns.add(card.sharedId);
+      }
       adapter.slotsChanged();refresh();announcement.textContent='The ritual is complete. All three cards have returned to their binders.';
     },
     refresh,

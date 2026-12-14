@@ -1,0 +1,207 @@
+.preview-actions { display: contents; }
+
+/* Use the independent translate property. The existing transform is reserved
+   for centering, pointer tilt, and press feedback. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --control-offset: 10px;
+    --control-ease: cubic-bezier(.2,.8,.2,1);
+    --control-in: 300ms;
+    --control-out: 170ms;
+  }
+
+  :is(.gallery-filter-controls, .binder-order-header, .stage-tools, .sidebar-tabs,
+      .wallet-binder-directory-back, .binder-order-close-button, .binder-sticker-picker-close,
+      .portrait-dialog, #showroomLeave, #showroomTop, #binderOrderEditButton,
+      #uploadButton, .art-gallery #galleryToggleButton) {
+    --control-offset: -9px;
+  }
+
+  /* The gallery and the hand use buttons as card surfaces. Their motion
+     belongs to the cards themselves. */
+  body :is(button:not(.gallery-card, .binder-order-card, .showroom-hand-card,
+                      .binder-cover-sticker-handle, .binder-cover-sticker-remove),
+           a.icon-button, .wallet-showroom-link, .theme-switch, .binder-switch,
+           .gallery-sort-control, #showroomLeave) {
+    transition:
+      opacity var(--control-in) ease,
+      translate var(--control-in) var(--control-ease),
+      transform 180ms var(--control-ease),
+      background-color 160ms ease, border-color 160ms ease, color 160ms ease,
+      box-shadow 160ms ease, display var(--control-out) allow-discrete;
+  }
+
+  /* A closing control loses interaction immediately. In browsers with
+     discrete transitions the last paint survives until its fade is done. */
+  body :is(button, a.icon-button, .wallet-showroom-link, .binder-switch,
+           .gallery-sort-control, #showroomLeave)[hidden],
+  body:is(.is-gallery, .gallery-open) #galleryToggleButton,
+  body:not(.is-gallery) :is(#walletSearchButton, #galleryViewToggleButton, #binderOrderEditButton),
+  body:not(.is-gallery, .gallery-open) #favoriteFilterButton,
+  body:not(.gallery-open) .binder-switch,
+  body.gallery-open #uploadButton,
+  body.showroom:not(.showroom-walking) #showroomOpenBinder {
+    opacity: 0;
+    translate: 0 var(--control-offset);
+    pointer-events: none;
+    transition: opacity var(--control-out) ease, translate var(--control-out) ease,
+                visibility var(--control-out), display var(--control-out) allow-discrete;
+  }
+
+  /* Retain the control strip as a unit when its view closes. No extra DOM
+     copies or changes to the layout of a live WebGL canvas are needed. */
+  :is(#binderPageControls, #binderPageStatus, #showroomCaseControls,
+      #showroomChat, #showroomHand, #walletSearchPanel, #traitSearchPanel,
+      #binderOrderEditor, #binderStickerPicker, #binderInsideLinkPopover,
+      .binder-color-filters) {
+    transition: opacity var(--control-in) ease, translate var(--control-in) var(--control-ease),
+                display var(--control-out) allow-discrete;
+  }
+
+  :is(#binderPageControls, #binderPageStatus, #showroomCaseControls,
+      #showroomChat, #showroomHand, #walletSearchPanel, #traitSearchPanel,
+      #binderOrderEditor, #binderStickerPicker, #binderInsideLinkPopover,
+      .binder-color-filters)[hidden] {
+    opacity: 0;
+    translate: 0 var(--control-offset);
+    pointer-events: none;
+    transition-duration: var(--control-out);
+  }
+
+  :is(#galleryPanel, #binderPageControls, #showroomCaseControls, #showroomChat,
+      #walletSearchPanel, #traitSearchPanel, #binderOrderEditor, #binderStickerPicker)[hidden] *,
+  .showroom-case-inspecting #showroomCaseControls button {
+    pointer-events: none !important;
+  }
+
+  /* The separate art gallery hides its whole card rig. Let the two
+     views share its existing grid cell while the outgoing controls fade. */
+  .art-gallery .table > :is(.card-rig, #galleryPanel) {
+    grid-area: 1 / 1;
+  }
+  .gallery-open:not(.binder-card-transitioning) .card-rig {
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--control-out) ease, display var(--control-out) allow-discrete;
+  }
+  #galleryPanel {
+    transition: opacity 260ms ease, display var(--control-out) allow-discrete;
+  }
+  #galleryPanel[hidden] {
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: var(--control-out);
+  }
+
+  /* The card row stays mounted under the gallery and the walking view.
+     These switches also cover views that never change display. */
+  body .card-rig .button-row {
+    transition: opacity var(--control-in) ease, translate var(--control-in) var(--control-ease);
+  }
+  body:is(.is-gallery,.gallery-open):not(.binder-card-transition-show-card) .button-row,
+  body.binder-card-transitioning:not(.binder-card-transition-show-card) .button-row,
+  body.showroom-walking .button-row,
+  body.showroom-case-open:not(.showroom-case-inspecting) .button-row {
+    translate: 0 var(--control-offset);
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: var(--control-out);
+  }
+  body.showroom-case-inspecting .card-rig .button-row {
+    transition-delay: 370ms;
+  }
+  body.showroom-case-inspecting #showroomCaseControls {
+    translate: 0 var(--control-offset);
+    opacity: 0;
+    transition-duration: var(--control-out);
+  }
+  body.showroom-case-flight:not(.showroom-case-inspecting) #showroomCaseControls {
+    transition-delay: 135ms;
+  }
+  body.showroom-walking :is(#binderPageControls, #binderPageStatus),
+  body.binder-card-transition-away :is(#binderPageControls, #binderPageStatus,
+      .gallery-view-toggle, .wallet-search-toggle, .corner-favorites, .binder-color-filters, .binder-switch) {
+    opacity: 0;
+    translate: 0 var(--control-offset);
+    pointer-events: none;
+    transition-duration: var(--control-out);
+  }
+  /* The walking view hides its parent table using visibility. Retain
+     just the controls on the way out, never the binder behind them. */
+  body.showroom-walking :is(#binderPageControls, #binderPageStatus, .button-row) {
+    transition: opacity var(--control-out) ease, translate var(--control-out) ease,
+                visibility var(--control-out), display var(--control-out) allow-discrete;
+  }
+  body.showroom-walking :is(#binderPageControls, #binderPageStatus, .button-row) *,
+  #showroomHud [hidden] { pointer-events: none !important; }
+
+  /* A separate slot for each action lets the old and new icons crossfade
+     without pushing the arrow buttons apart for one layout pass. */
+  #binderPageControls {
+    display: grid;
+    width: max-content;
+    grid-template-columns: repeat(5, 1fr);
+  }
+  #binderPageControls[hidden] { display: none; }
+  #binderPageControls > button { grid-row: 1; }
+  #binderTableViewButton, #binderZoomOutButton { grid-column: 1; }
+  #binderPreviousPageButton { grid-column: 2; }
+  #binderNextPageButton { grid-column: 3; }
+  #binderShuffleButton, #binderFavoriteButton { grid-column: 4; }
+  #binderOpenCardButton { grid-column: 5; }
+  #binderPageControls:not(:has(#binderTableViewButton)) #binderOpenCardButton { grid-column: 4; }
+  #binderPageControls:not(:has(#binderTableViewButton)) #binderFavoriteButton { grid-column: 5; }
+  /* Four actions occupy the first four tracks. Shift by half an icon plus
+     half a gap (the five-track width contains four gaps). */
+  #binderPageControls { --nav-gap: 18px; }
+  @media (max-width: 720px) {
+    #binderPageControls { --nav-gap: 12px; }
+  }
+  #binderPageControls:has(#binderTableViewButton):not(.is-focused) {
+    translate: calc(10% + var(--nav-gap) / 10) var(--nav-offset, 0px);
+  }
+  :is(.showroom-walking, .binder-card-transition-away) #binderPageControls,
+  #binderPageControls[hidden] { --nav-offset: var(--control-offset); }
+
+  /* The studio's alternative toolbars and tabs share a cell during a
+     crossfade so the outgoing buttons never add a second row. */
+  .maker .preview-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    flex: 1 1 300px;
+    min-width: 0;
+  }
+  .maker .preview-actions > * { min-width: 0; }
+  .maker .motion-buttons { flex-wrap: wrap; }
+  .maker .wardrobe {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .maker .sidebar-panel { grid-area: 2 / 1; }
+  .maker .editor-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+  .maker :is(.control-section, .motion-panel, .portrait-controls) { grid-area: 1 / 1; }
+  .maker :is(.control-section, .motion-panel, .portrait-controls, .sidebar-panel)[hidden] {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--control-out) ease, display var(--control-out) allow-discrete;
+  }
+  @media (max-width: 760px), (max-height: 560px) {
+    .maker .wardrobe { grid-template-rows: auto auto; }
+  }
+
+  @starting-style {
+    body :is(button:not(.gallery-card, .binder-order-card, .showroom-hand-card,
+                        .binder-cover-sticker-handle, .binder-cover-sticker-remove),
+             a.icon-button, .wallet-showroom-link, .theme-switch, .binder-switch,
+             .gallery-sort-control, #showroomLeave),
+    body :is(#showroomChat, #showroomHand, #binderPageStatus, #walletSearchPanel,
+             #traitSearchPanel, #binderOrderEditor, #binderStickerPicker, #binderInsideLinkPopover) {
+      opacity: 0;
+      translate: 0 var(--control-offset);
+    }
+  }
+}

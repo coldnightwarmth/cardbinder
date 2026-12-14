@@ -1,3 +1,5 @@
+import portraitThumbnail from './assets/view-previews/portrait.mjs?v=1';
+import {IMAGE_BACKGROUNDS} from './drifmaker-portrait-art.mjs?v=3';
 import {PORTRAIT_OVERLAYS,setPortraitOverlay,renderPortraitScene,disposePortraitOverlay} from './drifmaker-portrait-art.mjs?v=3';
 import {createHeldCard,createHeldCardFollower,disposeHeldCard} from './drifmaker-held-card.mjs?v=1';
 import {validPortraitBackground,backgroundCSS,setPortraitSceneBackground,disposePortraitBackground} from './drifmaker-background.mjs?v=4';
@@ -8,7 +10,7 @@ import {POSES,PORTRAIT_POSES,normalizePose,normalizePortraitPose} from './drifma
 import {randomizeLook,exportRarity,importRarity,rarityCategory} from './drifmaker-rarity.mjs?v=22';
 import {createRarityEditor} from './drifmaker-rarity-controls.mjs?v=22';
 import * as THREE from 'three';
-import {createShowroomAvatar} from './showroom-avatar.js?v=42';
+import {createShowroomAvatar} from './showroom-avatar.js?v=43';
 import {BODY_COLORS,BODY_STYLES,BODY_STYLE_COLORS,LEG_OVERRIDE_TOPS,isOriginalHead,EAR_COMPATIBLE_HEADS,PORTRAIT_BACKGROUNDS,CATEGORIES,DEFAULT_APPEARANCE,normalizeAppearance,loadAppearance,characterId,characterCategories,characterDefaults,DRILADY_DEFAULT_APPEARANCE,usesBaseHead,headAllowsEars,topOverridesLegs} from './drifmaker-config.mjs?v=23';
 import {PORTRAIT_COMPOSITION,createPortraitAvatar,configurePortraitCamera,capturePortrait,portraitPoseComposition} from './drifmaker-portrait.mjs?v=10';
 import {createDrifmakerEnvironment} from './drifmaker-lighting.mjs?v=1';
@@ -36,7 +38,7 @@ function currentLook(){return {appearance,portrait:{background:portraitBackgroun
 const history=createLookHistory(currentLook());
 const titles={brows:'Eyebrows',eyes:'Eyes',mouth:'Mouth',shirt:'Tops',legs:'Pants & legs',hat:'Hats',accessory:'Accessories',head:'Heads',extra:'Extra',nose:'Nose',ears:'Ears',tattoo:'Tattoos',overlay:'Overlay',background:'Background',pose:'Poses'};
 const categoryOrder=['body','head','eyes','brows','mouth','nose','ears','tattoo','shirt','legs','hat','accessory','extra','background','overlay','pose'];
-let activeCategory='eyes',controlsCharacter='',thumbnailGeneration=0;
+let activeCategory='eyes',controlsCharacter='',thumbnailGeneration=0,categoryRequest=0;
 const characterLooks=new Map([[characterId(appearance),{...appearance}]]);
 for(const button of document.querySelectorAll('[data-character]'))button.onclick=()=>{
  const id=button.dataset.character;if(id===characterId(appearance))return;
@@ -63,7 +65,40 @@ const iconPaths={
 };
 function icon(category,id){return `<svg viewBox="0 0 24 24" aria-hidden="true">${iconPaths[`${category}_${id}`]||iconPaths[id]||iconPaths.none}</svg>`;}
 function toast(message){clearTimeout(toastTimer);$('#toast').textContent=message;$('#toast').hidden=false;toastTimer=setTimeout(()=>$('#toast').hidden=true,4200);}
-function activateCategory(category,focus=false){
+// The wardrobe renderer's original 180 x 132 WebPs are bundled by tab.
+// Decode offscreen, then reveal the complete tab in one paint.
+const wardrobeTabs=new Map();
+function prepareCategory(category){
+ const panel=controls.querySelector('#category-'+category);
+ if(!panel)return Promise.resolve();
+ if(wardrobeTabs.has(panel))return wardrobeTabs.get(panel);
+ const buttons=[...panel.querySelectorAll('[data-option]')].filter(button=>button.dataset.option!=='none');
+ const species=controlsCharacter;
+ const work=(async()=>{
+  const entries=buttons.length?await fetch(new URL('./assets/drifmaker/wardrobe/'+species+'-'+category+'.json?v=1',import.meta.url))
+   .then(response=>{if(!response.ok)throw Error('Missing wardrobe thumbnails');return response.json();}):{};
+  const art=[];
+  for(const button of buttons){
+   const src=entries[button.dataset.option];
+   if(!src)continue;
+   const image=new Image(180,132);image.alt='';image.src=src;
+   art.push([button.querySelector('.option-art'),image]);
+  }
+  for(const node of panel.querySelectorAll('[data-portrait-src]')){
+   const image=new Image();image.alt='';image.src=node.dataset.portraitSrc;
+   art.push([node,image]);
+  }
+  await Promise.all(art.map(([,image])=>image.decode().catch(()=>{})));
+  if(panel.parentNode!==controls)return;
+  for(const [node,image] of art)if(image.naturalWidth)node.replaceChildren(image);
+ })().catch(error=>{wardrobeTabs.delete(panel);console.warn('Wardrobe previews unavailable',error);});
+ wardrobeTabs.set(panel,work);
+ return work;
+}
+async function activateCategory(category,focus=false){
+ const token=++categoryRequest;
+ await prepareCategory(category);
+ if(token!==categoryRequest||disposed)return;
  activeCategory=category;
  for(const button of document.querySelectorAll('[data-category-tab]')){
   const active=button.dataset.categoryTab===category;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;
@@ -71,14 +106,18 @@ function activateCategory(category,focus=false){
  }
  for(const section of controls.querySelectorAll('.control-section'))section.hidden=section.id!==`category-${category}`;
  controls.scrollTop=0;
+ const missing=[...controls.querySelectorAll('#category-'+category+' [data-option]')].some(button=>button.dataset.option!=='none'&&!button.querySelector('.option-art img'));
+ if(missing)void makeThumbnails();
 }
 function makeControls(){
+ wardrobeTabs.clear();thumbnailGeneration++;
  controlsCharacter=characterId(appearance);const catalog=characterCategories(appearance);
  rarityEditor.clear();controls.replaceChildren();const nav=$('.category-nav');nav.replaceChildren();
  for(const category of categoryOrder){
   const button=document.createElement('button');button.type='button';button.dataset.categoryTab=category;button.id=`tab-${category}`;button.setAttribute('role','tab');button.setAttribute('aria-controls',`category-${category}`);
   const label=category==='body'?'Color':category==='accessory'?'Gear':category==='legs'?'Legs':titles[category];
   button.textContent=label;
+  button.onpointerenter=()=>prepareCategory(category);
   button.onclick=()=>activateCategory(category);nav.append(button);
  }
  nav.onkeydown=event=>{
@@ -107,8 +146,9 @@ function makeControls(){
   for(const option of options){
    const button=document.createElement('button');button.type='button';button.className='option';button.dataset.portraitCategory=category;button.dataset.portraitOption=option.id;button.title=option.label;
    const art=document.createElement('span');art.className='option-art';
-   if(category==='background')art.style.background=backgroundCSS(option.id);
-   else if(option.src){const image=document.createElement('img');image.src=option.src;image.alt='';image.loading='lazy';art.append(image);}
+   const src=category==='background'?IMAGE_BACKGROUNDS[option.id]:option.src;
+   if(src)art.dataset.portraitSrc=portraitThumbnail(src)||src;
+   else if(category==='background')art.style.background=backgroundCSS(option.id);
    else art.innerHTML=icon(category,option.id);
    const label=document.createElement('span');label.className='option-label';label.textContent=option.label;button.append(art,label);
    button.onclick=()=>{changePortrait({[category]:option.id,...(category==='pose'?{posesEnabled:true}:{})});setViewMode('portrait');};
@@ -120,7 +160,9 @@ function makeControls(){
  }
  const bookmarks=$('#bookmarksPanel');
  bookmarkControls ||=createBookmarkControls({panel:bookmarks,saveButton:$('#saveBookmark'),getLook:currentLook,loadLook:async look=>{await changeLook(look);setViewMode('portrait');},render:(...args)=>bookmarkRenderer.render(...args),download,toast});
- updateControls();activateCategory(activeCategory);
+ updateControls();
+ for(const section of controls.querySelectorAll('.control-section'))section.hidden=true;
+ void activateCategory(activeCategory);
 }
 function updateControls(){
  for(const button of document.querySelectorAll('[data-character]'))button.setAttribute('aria-pressed',String(button.dataset.character===characterId(appearance)));
@@ -142,7 +184,7 @@ function updateHistory(){
 async function applyLookState(value){
  const next=normalizeLook(value),version=++changeVersion;
  characterLooks.set(characterId(appearance),{...appearance});appearance=next.appearance;characterLooks.set(characterId(appearance),{...appearance});
- if(controlsCharacter!==characterId(appearance)){makeControls();void makeThumbnails();}
+ if(controlsCharacter!==characterId(appearance)){makeControls();}
  portraitOverlay=next.portrait.overlay;portraitBackground=next.portrait.background;portraitPosesEnabled=next.portrait.posesEnabled;portraitPose=next.portrait.pose;
  updateControls();setPortraitBackground(portraitBackground);if(portraitScene)void setPortraitOverlay(THREE,portraitScene,portraitOverlay).then(()=>portraitDirty=true).catch(()=>toast('Overlay could not load. Try selecting it again.'));
  $('#enablePortraitPoses').checked=portraitPosesEnabled;$('#portraitPose').hidden=!portraitPosesEnabled;$('#portraitPose').value=portraitPose;applyPortraitPose();updateHistory();
@@ -269,8 +311,8 @@ async function setupPortrait(){
  portraitCamera=configurePortraitCamera(THREE,new THREE.OrthographicCamera(),portraitComposition());
  applyPortraitPose();$('#portraitMode').disabled=false;$('#exportPortrait').disabled=false;
 }
-// Render catalog portraits with an independent avatar, so browsing and animation
-// remain responsive while thumbnails are prepared a few at a time.
+// Fallback for newly added wardrobe pieces or an unavailable static bundle.
+// Only render missing images for the selected tab.
 async function makeThumbnails(){
  let preview,previewRenderer,previewEnvironment;
  const species=characterId(appearance),base=characterDefaults(appearance),generation=++thumbnailGeneration;
@@ -284,10 +326,10 @@ async function makeThumbnails(){
   previewEnvironment=createDrifmakerEnvironment(previewRenderer);thumbnailScene.environment=previewEnvironment.texture;
   const portraitCamera=new THREE.OrthographicCamera(-1,1,1,-1,.05,20);
   const views={brows:{y:2.47,height:.75},eyes:{y:2.23,height:.70},mouth:{y:1.87,height:.60},shirt:{y:1.18,height:1.45},legs:{y:.47,height:1.08},hat:{y:2.82,height:1.68},accessory:{y:1.5,height:2.55},head:{y:2.25,height:2.05},extra:{y:1.80,height:3.25},nose:{y:1.98,height:.40},ears:{y:2.35,height:2.0},tattoo:{y:2.22,height:1.25}};
-  const remaining=[...controls.querySelectorAll('[data-option]')].filter(button=>button.dataset.option!=='none');
+  const remaining=[...controls.querySelectorAll('#category-'+activeCategory+' [data-option]')].filter(button=>button.dataset.option!=='none'&&!button.querySelector('.option-art img'));
   while(remaining.length&&!disposed&&species===controlsCharacter&&generation===thumbnailGeneration){
    for(let batch=0;batch<3&&remaining.length&&generation===thumbnailGeneration;batch++){
-    const preferred=remaining.findIndex(button=>button.dataset.category===activeCategory),button=remaining.splice(preferred<0?0:preferred,1)[0],{category,option}=button.dataset;
+    const button=remaining.shift(),{category,option}=button.dataset;
     const view=views[category],rear=category==='accessory'&&['jetpack','backpack','wings','skateboard','sword','angelwings','batwings','mechwings','shield','machinegun'].includes(option);
     await preview.setAppearance({...base,accessory:'none',[category]:option});
     portraitCamera.top=view.height/2;portraitCamera.bottom=-view.height/2;portraitCamera.right=view.height*180/132/2;portraitCamera.left=-portraitCamera.right;portraitCamera.updateProjectionMatrix();
@@ -316,7 +358,6 @@ async function init(){
   for(const button of document.querySelectorAll('[data-character]'))button.disabled=false;
   settled=0;$('#loadState').hidden=true;controls.inert=false;$('#bookmarksPanel').inert=false;for(const id of ['randomize','saveBookmark','exportRarity','importRarity','captureView','studioMode','studioPose'])$(`#${id}`).disabled=false;
   void setupPortrait().catch(error=>{console.error(error);toast('Portrait mode could not load. Reload to try again.');});
-  void makeThumbnails();
  }catch(error){console.error(error);$('#loadState').replaceChildren();const message=document.createElement('strong');message.textContent='Model could not load.';const detail=document.createElement('span');detail.textContent='Check your connection and retry.';const retry=document.createElement('button');retry.textContent='Try again';retry.onclick=()=>location.reload();$('#loadState').append(message,detail,retry);}
 }
 canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();toast('The 3D preview was interrupted. Reload to restore it.');$('#saveBookmark').disabled=true;});

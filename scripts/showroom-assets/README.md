@@ -23,6 +23,10 @@ Measured frame times select three quality tiers after 2.5-second sampling window
 
 Validation: showroom tests cover adaptive quality, material restoration/disposal, and asset budgets. Browser screenshots were compared with the original GLBs at matching camera positions. The frame-facing draw reported about 299k triangles with optimized assets versus 2.31m with originals in the same setup; this is geometry workload, not an FPS benchmark. Actual Surface performance still needs testing on that device.
 
+## Clear cards in the trade case
+
+Run `node scripts/showroom-assets/clear-case.mjs /path/to/44.glb /path/to/127.glb` from the project root with the original numbered Clear files from the catalog. This rebuilds the lightweight case meshes in `assets/models/showroom-optimized/` and retains the transparent resin materials. The individual viewer always requests the original model.
+
 ## Separate Drifella and Drilady collection wave
 
 `character-collection-catalog.json` defines 20 additions in each of the twelve modeled categories **for each character** (240 + 240). `drifmaker-character-collection.mjs` is its browser catalog. Character IDs are disjoint; selecting another species never exposes these modeled parts in its picker. New head choices are fitted hair sculpts that retain the accepted species-specific face and ears. Seven full outfits per character hide, but preserve, the selected legs.

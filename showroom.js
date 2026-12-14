@@ -2,19 +2,19 @@ import {createPoseState} from './drifmaker-poses.mjs?v=5';
 import {createVerticalMovement,HOP_GRACE} from './showroom-locomotion.mjs?v=3';
 import {createShowroomPointerLock} from './showroom-pointer-lock.mjs';
 import {createChatInput} from './showroom-chat.js?v=5';
-import {createShowroomRitualEffects,ritualPixelRatio} from './showroom-ritual-effects.js?v=3';
+import {createShowroomRitualEffects,ritualPixelRatio} from './showroom-ritual-effects.js?v=5';
 import { createExhibitBudget } from './showroom-exhibit-lod.js?v=3';
 import { createSceneIndex } from './showroom-scene-index.mjs';
 import { createShowroomPickupLayer, createPickupView } from './showroom-pickup-layer.mjs?v=3';
-import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=50';
+import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=52';
 import { createShowroomSky } from './showroom-sky.js?v=5';
 import * as THREE from 'three';
-import { createShowroomColumns } from './showroom-columns.js?v=12';
-import { createShowroomPortal } from './showroom-portal.js?v=9';
+import { createShowroomColumns } from './showroom-columns.js?v=14';
+import { createShowroomPortal } from './showroom-portal.js?v=11';
 import { createShowroomSpeech } from './showroom-speech.js?v=7';
 import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { createResolutionBudget, createShowroomQuality } from './showroom-performance.mjs?v=2';
-import { createContactShadows } from './showroom-contact-shadows.mjs?v=2';
+import { createContactShadows } from './showroom-contact-shadows.mjs?v=3';
 import { createShowroomRipples } from './showroom-ripples.js?v=players-1';
 import { createShowroomNameplate } from './showroom-nameplate.js?v=compact-3';
 import { createShowroomStars } from './showroom-stars.js?v=subfloor-2';
@@ -22,7 +22,11 @@ import { createShowroomStars } from './showroom-stars.js?v=subfloor-2';
 import { Reflector } from './vendor/Reflector.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js?v=three-r165-room-env-1';
 
-import { seatFor, canWalkAt, groundAt, tableDepth, facingStart } from './showroom-layout.mjs?v=collection-rows-2';
+import { seatFor, canWalkAt, groundAt, tableDepth, facingStart, FEATURED_WALLET,
+  walletSeatIndex, walletTableCount, chairsFor } from './showroom-layout.mjs?v=collection-rows-5';
+import { createChairInstaller } from './showroom-furniture.js?v=3';
+import { createTradeCase } from './showroom-trade-case.js?v=7';
+import { caseDeck } from './showroom-case-inventory.mjs?v=1';
 
 export async function initShowroom(bridge) {
   // Capture before normalizing /show's URL; diagnostics never affect ordinary visits.
@@ -332,6 +336,8 @@ export async function initShowroom(bridge) {
     // A moving camera needs a matching reflected view every frame. Throttling
     // it reuses an old projection and makes sharp doorway edges jump.
     const viewUnchanged=reflectedView.equals(viewCamera.matrixWorld) && reflectedProjection.equals(viewCamera.projectionMatrix);
+    // Picking a card changes only the tray, above the opaque table top.
+    if(reflectionReady && viewUnchanged && active?.tradeCase && active.viewing)return;
     if(reflectionReady && viewUnchanged && performance.now()-reflectionAt<qualitySettings.reflectionInterval && !busy)return;
     if(reflectionReady && performance.now()-reflectionAt<1000 && !sceneDirty && !busy && reflectedView.equals(viewCamera.matrixWorld)
       && reflectedProjection.equals(viewCamera.projectionMatrix)) return;
@@ -421,7 +427,10 @@ export async function initShowroom(bridge) {
     canWalkRoom:(x,z)=>columns?.canWalk(x,z) ?? true,
     onCross:()=>{outline.visible=false;hovered=null;},
   });
-  columns=createShowroomColumns({room:portal.room,camera,renderer,bridge,resume:()=>{if(!touchMode)lock(true);}});
+  columns=createShowroomColumns({room:portal.room,camera,renderer,bridge,
+    resume:()=>{if(!touchMode)lock(true);},
+    onLocalRitual:(kind,done)=>ritualEffects.localRitual(kind,done,portal.inside,multiplayer.network.now()),
+  });
   function activateColumn(column=hoveredColumn) {
     if(!column)return false;
     if(column.card || column.ritual)return columns.activate(column);
@@ -462,10 +471,11 @@ export async function initShowroom(bridge) {
   const outlineBounds=new THREE.Box3();
   const outlineBox=new THREE.Box3Helper(outlineBounds,0xffdd8c);outline.add(outlineBox);
   const outlineInverse=new THREE.Matrix4(),outlineTransform=new THREE.Matrix4(),outlineMeshBounds=new THREE.Box3();
-  function fitBinderOutline(group) {
-    group.updateWorldMatrix(true,true);
+  function fitBinderOutline(group,localBounds) {
+    group.updateWorldMatrix(true,!localBounds);
     outlineInverse.copy(group.matrixWorld).invert();outlineBounds.makeEmpty();
-    group.traverseVisible(object=>{
+    if(localBounds)outlineBounds.copy(localBounds);
+    else group.traverseVisible(object=>{
       if(!object.isMesh || !object.geometry)return;
       // Instanced page geometry is centered at the origin; its instances are
       // shifted into the closed binder. Bound the instances, not the template.
@@ -477,6 +487,33 @@ export async function initShowroom(bridge) {
     });
     outlineBounds.expandByScalar(.008);
     group.matrixWorld.decompose(outline.position,outline.quaternion,outline.scale);
+  }
+  const installChairs=createChairInstaller(scene);
+  const tradeCase=createTradeCase({renderer,onDirty:()=>{sceneDirty=true;}});
+  tradeCase.group.rotation.y=Math.PI/2;
+  tradeCase.group.position.set(-3.057,.834,.7);
+  scene.add(tradeCase.group);
+  contactShadows.add(tradeCase.group,tradeCase.closedBounds);
+  let caseKey='';
+  async function updateTradeCase(entries) {
+    const rows=[];
+    let next=0;
+    await Promise.all(Array.from({length:Math.min(4,entries.length)},async()=>{
+      while(next<entries.length){
+        const entry=entries[next++];
+        try {
+          const ids=await bridge.walletOffersForEntry(entry);
+          rows.push({walletAddress:entry.walletAddress,ids});
+        } catch(error){console.warn('Wallet offers unavailable',error);}
+      }
+    }));
+    const cards=caseDeck(rows);
+    const key=JSON.stringify(cards);
+    if(key===caseKey)return;
+    const complete=await tradeCase.setCards(cards,card=>bridge.loadCaseCard(card));
+    updateCaseControls();
+    // Retry failed images at the next directory refresh.
+    caseKey=complete?key:'';
   }
   function roundedSlab(width,length,depth,radius,material,x,y,z) {
     const shape=new THREE.Shape(), w=width/2, h=length/2, r=radius;
@@ -510,7 +547,9 @@ export async function initShowroom(bridge) {
       // mirrored views; distant table rows can still be frustum-culled.
       mesh.computeBoundingBox();mesh.computeBoundingSphere();
     }
-    tables.push({x:side*3,z:-row*5});
+    const chairs=chairsFor(side,row);
+    tables.push({x:side*3,z:-row*5,chairs});
+    installChairs(side,row,chairs);
   }
   function addTable(side,row) {
     if(tableTemplates.length) {instanceTable(side,row);return;}
@@ -650,7 +689,6 @@ export async function initShowroom(bridge) {
     }
   }
   let sunSlab=null,sunSlabLoading=false;
-  const sunSlabWallet='HxdFH2HsqwtJJCbdaW3Dh5KuBuov3Q9fMz7BL4pmmNVh';
   async function addSunSlab(item) {
     if(sunSlab || sunSlabLoading)return;
     sunSlabLoading=true;
@@ -686,8 +724,8 @@ export async function initShowroom(bridge) {
   function addBinder(entry) {
     const side=entry.collectionId ? 1 : -1;
     const occupied=new Set(binders.filter(item=>item.side===side).map(item=>item.seatIndex));
-    let i=entry.walletAddress?multiplayer.seats.indexOf(entry.walletAddress):-1;
-    if(i<0){i=0;while(occupied.has(i))i++;}
+    let i=entry.walletAddress?walletSeatIndex(entry.walletAddress,multiplayer.seats,occupied):0;
+    while(occupied.has(i))i++;
     const seat=seatFor(i,side);
     if (!tables.some(table=>table.x===seat.side*3 && table.z===-seat.row*5)) addTable(seat.side,seat.row);
     const group=new THREE.Group(); scene.add(group);
@@ -709,7 +747,7 @@ export async function initShowroom(bridge) {
     const item={group,model,nameplate,entry,side,seatIndex:i,home:group.position.clone(),rotation:group.quaternion.clone()};binders.push(item);
     item.shadowIndex=contactShadows.add(group);
     group.traverse(o=>o.userData.binder=item);
-    if(entry.walletAddress===sunSlabWallet)item.displayReady=addSunSlab(item);
+    if(entry.walletAddress===FEATURED_WALLET)item.displayReady=addSunSlab(item);
     if(entry.walletAddress?.startsWith('7A5BtUh'))item.displayReady=addDrifellaSlab(item);
     return item;
   }
@@ -837,12 +875,15 @@ export async function initShowroom(bridge) {
       for(let i=binders.length-1;i>=0;i--) {
         const item=binders[i];
         if(item.entry.collectionId || eligible.has(item.entry.walletAddress))continue;
-        if(item.entry.walletAddress===sunSlabWallet && sunSlab){exhibitBudget.unregister(sunSlab.group);scene.remove(sunSlab.group);sunSlab.dispose();sunSlab=null;}
+        if(item.entry.walletAddress===FEATURED_WALLET && sunSlab){exhibitBudget.unregister(sunSlab.group);scene.remove(sunSlab.group);sunSlab.dispose();sunSlab=null;}
         if(item.entry.walletAddress?.startsWith('7A5BtUh') && drifellaSlab){exhibitBudget.unregister(drifellaSlab.group);scene.remove(drifellaSlab.group);drifellaSlab.dispose();drifellaSlab=null;}
         item.removed=true;scene.remove(item.group,item.nameplate);disposeModel(item.model);disposeModel(item.nameplate);
         item.preview?.dispose();
         warmed.delete(item);addresses.delete(item.entry.walletAddress);contactShadows.show(item.shadowIndex,false);binders.splice(i,1);
       }
+      const entries=[...eligible.values()];
+      if(initial)bridge.warmFloorCovers?.(entries);
+      const caseReady=updateTradeCase(entries);
       await multiplayer.registerSeats([...eligible.keys()]);
       const sharedSeats=multiplayer.seats;
       const initialItems=[];
@@ -856,8 +897,8 @@ export async function initShowroom(bridge) {
           initialItems.push(addBinder(entry));
         } else await scheduleModelWork(()=>{addresses.add(entry.walletAddress);addBinder(entry);sceneDirty=true;});
       }
-      if(initial)await Promise.all([loadFloorFronts(initialItems),...initialItems.map(item=>item.displayReady)]);
-      else updateNearbyModels();
+      if(initial)await Promise.all([caseReady,loadFloorFronts(initialItems),...initialItems.map(item=>item.displayReady)]);
+      else {updateNearbyModels();await caseReady;}
       endZ=-Math.max(1,...binders.map(item=>seatFor(item.seatIndex).row+1))*5-3;
       sceneDirty=true;
       count.textContent=`${binders.length} public binders · An open collection`;
@@ -890,15 +931,243 @@ export async function initShowroom(bridge) {
     pointerControls.request();
   }
   hud.querySelector('#showroomEnter').onclick=()=>lock();
+  // Share the binder controls' SVGs, sizing, hover tilt and mobile styles.
+  const caseControls=document.createElement('div');
+  caseControls.id='showroomCaseControls';caseControls.hidden=true;
+  const buttons=document.createElement('div');
+  buttons.className='binder-page-controls';
+  buttons.setAttribute('role','group');buttons.setAttribute('aria-label','Trade case');
+  const trayLabel=document.createElement('div');
+  trayLabel.className='binder-page-status';trayLabel.setAttribute('role','status');
+  const slotOutline=document.createElement('div');
+  slotOutline.className='case-slot-outline';slotOutline.hidden=true;
+  // The outline can respond while the controls are still fading back in.
+  caseControls.append(buttons,trayLabel);document.body.append(caseControls,slotOutline);
+  function caseButton(source,label){
+    const button=document.createElement('button');
+    button.type='button';button.className='icon-button';
+    button.setAttribute('aria-label',label);
+    button.append(document.querySelector(source+' svg').cloneNode(true));
+    buttons.append(button);
+    return button;
+  }
+  const closeCase=caseButton('#binderTableViewButton','Close case');
+  const prevTray=caseButton('#binderPreviousPageButton','Previous tray');
+  const nextTray=caseButton('#binderNextPageButton','Next tray');
+  const caseTargets=[];
+  tradeCase.group.traverse(object=>{if(object.isMesh && object.visible)caseTargets.push(object);});
+  const caseBounds=new THREE.Box3().setFromObject(tradeCase.group);
+  let caseOutlined=false;
+  prevTray.onclick=()=>void changeTray(-1);
+  nextTray.onclick=()=>void changeTray(1);
+  closeCase.onclick=()=>void close();
+  function updateCaseControls(){
+    prevTray.hidden=nextTray.hidden=tradeCase.pages<2;
+    prevTray.disabled=nextTray.disabled=tradeCase.loading||busy;
+    const count=hand?.cards.length;
+    const page=tradeCase.pages>1?`Tray ${tradeCase.page+1} of ${tradeCase.pages}`:'';
+    trayLabel.textContent=tradeCase.loading?'Loading tray…':!tradeCase.cards.length?'No cards available':
+      [page,count?`${count} in hand`:''].filter(Boolean).join(' · ');
+  }
+  async function changeTray(direction){
+    if(busy || tradeCase.loading || !active?.tradeCase || active.viewing)return;
+    hoverSlot(null);
+    bridge.stopCasePreload(true);
+    const pending=tradeCase.step(direction);
+    updateCaseControls();
+    try{
+      await pending;
+      if(active?.tradeCase && !busy)bridge.prewarmCaseTray(tradeCase.cards);
+    }finally{updateCaseControls();}
+  }
+  function aimedAtCase(point){
+    if(portal.inside || active || busy || columns.selecting)return false;
+    camera.updateMatrixWorld();
+    ray.setFromCamera(point,camera);ray.far=2.7;
+    // Only the closed shell and pane take hits, never the high-detail contents.
+    return ray.ray.intersectsBox(caseBounds) && ray.intersectObjects(caseTargets,false).length>0;
+  }
+  function canPickCaseCard(){
+    return active?.tradeCase && (active.returning ? !active.nextSlot : !busy && !active.viewing);
+  }
+  function caseSlot(point){
+    camera.updateMatrixWorld();
+    ray.setFromCamera(point,camera);ray.far=Infinity;
+    return tradeCase.pick(ray);
+  }
+  function selectInCase(pointer){
+    const slot=caseSlot(pointer);
+    if(slot)void inspectSlot(slot);
+    // The ray is already set by caseSlot. Test the open shell, including
+    // the raised glass lid, empty tray and handle, before dismissing.
+    else if(!ray.intersectObjects(caseTargets,false).length)void close();
+  }
+  function frameCase(t){
+    const {position:eye,rotation}=active.player;
+    const center=tradeCase.group.localToWorld(new THREE.Vector3(0,.11,.11));
+    // Look down from the aisle along the normal of the tilted rows. Leave
+    // room below the front edge for tray controls, even on short screens.
+    const halfHeight=Math.max(.94,.705/Math.max(.32,1-204/innerHeight),1.22/camera.aspect);
+    const distance=halfHeight/Math.tan(THREE.MathUtils.degToRad(camera.fov/2))+.2;
+    camera.position.set(Math.sin(.32),Math.cos(.32),0).multiplyScalar(distance).add(center);
+    camera.lookAt(center);
+    const ease=THREE.MathUtils.smoothstep(t,0,1);
+    camera.position.lerp(eye,1-ease);
+    camera.quaternion.slerp(new THREE.Quaternion().setFromEuler(rotation),1-ease);
+    tradeCase.setOpen(t);
+    sceneDirty=true;
+  }
+  function animateCase(opening){
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return new Promise(resolve=>{
+      const start=performance.now();
+      function step(now){
+        const t=reduced?1:THREE.MathUtils.clamp((now-start)/620,0,1);
+        frameCase(opening?t:1-t);
+        if(t<1)requestAnimationFrame(step);else resolve();
+      }
+      requestAnimationFrame(step);
+    });
+  }
+  function browseCase(point){
+    if(!aimedAtCase(point))return false;
+    active={tradeCase:true,player:{position:camera.position.clone(),rotation:camera.rotation.clone()},
+      locked:document.pointerLockElement===canvas,viewing:false};
+    busy=true;keys.clear();releaseTouchInputs();dragging=false;
+    document.exitPointerLock?.();leave.hidden=true;outline.visible=false;
+    document.body.classList.add('showroom-case-open');
+    // The tray stays still while browsing. Give the small print more pixels
+    // than the walking view, with an upper bound on the render target.
+    canvas.style.imageRendering='auto';setRoomResolution();
+    bridge.prewarmCaseTray(tradeCase.cards);
+    void animateCase(true).then(()=>{
+      busy=false;updateCaseControls();caseControls.hidden=false;
+    });
+    return true;
+  }
+  let warmSlot=null,warmTimer;
+  function hoverSlot(slot){
+    if(warmSlot===slot)return;
+    clearTimeout(warmTimer);warmSlot=slot;
+    // The open tray faces the camera. Position its outline in screen space
+    // instead of re-rendering the entire room on every pointer crossing.
+    slotOutline.hidden=!slot;
+    if(slot){
+      const {x,y,width,height}=tradeCase.slotBounds(slot,camera,canvas.getBoundingClientRect());
+      Object.assign(slotOutline.style,{left:x+'px',top:y+'px',width:width+'px',height:height+'px'});
+      warmTimer=setTimeout(()=>bridge.prewarmCaseCard(slot.card),75);
+    }
+    canvas.style.cursor=slot?'pointer':'';
+  }
+  function drawCaseWithLiftedCard(index){
+    active.lifted=index;
+    tradeCase.setLifted(index);
+    renderShowroom();
+    sceneDirty=false;
+  }
+  async function moveCaseCard(returning){
+    const index=bridge.caseCardIndex();
+    const source=tradeCase.cardPose(index,camera,canvas.getBoundingClientRect());
+    if(active.lifted!==index)drawCaseWithLiftedCard(index);
+    caseControls.inert=true;
+    document.body.classList.add('showroom-case-flight');
+    document.body.classList.toggle('showroom-case-inspecting',!returning);
+    document.body.classList.remove('showroom-walking');
+    try{await bridge.moveCaseCard(source,returning);}
+    finally{document.body.classList.remove('showroom-case-flight');}
+  }
+  function restoreTray(){
+    restoreShowroomBuffers();
+    document.body.classList.add('showroom-walking');
+    document.body.classList.remove('showroom-case-inspecting');
+    bridge.closeCaseCard();
+    active.viewing=false;
+    caseControls.inert=false;
+    refreshCaseHand();
+    drawCaseWithLiftedCard(null);
+    if(!active.nextSlot)bridge.prewarmCaseTray(tradeCase.cards);
+  }
+  async function inspectSlot(slot){
+    if(!slot || !canPickCaseCard())return;
+    hoverSlot(slot);clearTimeout(warmTimer);
+    if(active.returning){
+      // Start work on the next pick immediately. Both cards use the same
+      // live canvas, so only hand it over after the old flight cleans up.
+      active.nextSlot=slot;
+      canvas.style.cursor='progress';
+      bridge.hurryCaseReturn();
+      bridge.prewarmCaseCard(slot.card);
+      return;
+    }
+    bridge.stopCasePreload();
+    active.preparingCard=true;
+    busy=true;canvas.style.cursor='progress';
+    updateCaseControls();closeCase.disabled=true;
+    const timer=setTimeout(()=>{trayLabel.textContent='Loading card…';},180);
+    try{
+      await loadSettling;
+      await bridge.openCaseCard(slot.card,tradeCase.cards);
+      clearTimeout(timer);hoverSlot(null);
+      active.viewing=true;
+      await moveCaseCard(false);
+      suspendShowroomBuffers();
+    }catch(error){
+      restoreTray();
+      console.warn('Case card could not open',error);
+    }finally{
+      clearTimeout(timer);active.preparingCard=false;busy=false;canvas.style.cursor='';closeCase.disabled=false;
+      updateCaseControls();
+      if(!active.viewing)trayLabel.textContent='Could not load card. Try again.';
+    }
+  }
+  async function returnFromCase(toHand=false){
+    if(active.viewing){
+      busy=true;
+      try{
+        // A borrow has its own viewer-to-hand flight.
+        if(!toHand){
+          active.returning=true;
+          await moveCaseCard(true);
+        }
+      }finally{
+        active.returning=false;
+        busy=false;restoreTray();
+        const next=active.nextSlot;
+        active.nextSlot=null;
+        if(next)void inspectSlot(next);
+      }
+      return;
+    }
+    busy=true;caseControls.hidden=true;hoverSlot(null);
+    bridge.stopCasePreload(true);
+    if(active.locked && !touchMode)lock(true);
+    await animateCase(false);
+    document.body.classList.remove('showroom-case-open');
+    active=null;busy=false;
+    canvas.style.imageRendering='pixelated';setRoomResolution();sceneDirty=true;
+    leave.hidden=touchMode||fallback||document.pointerLockElement===canvas;
+    hud.querySelector('#showroomEnter').hidden=leave.hidden;
+    updateNearbyModels();warmNearby();
+  }
+  let hand=null;
+  function refreshCaseHand(){
+    tradeCase.refreshHeld(card=>hand?.has(card,card.stableId));
+    if(active?.tradeCase && !busy)updateCaseControls();
+  }
   function touchBinderAt(clientX,clientY) {
     const pointer=new THREE.Vector2(clientX/innerWidth*2-1,1-clientY/innerHeight*2);
     return pickBinder(pointer);
   }
   function beginTouchLook(event) {
-    if(event.pointerType!=='touch' || active || busy || touchLook || columns.selecting)return false;
+    const inCase=canPickCaseCard();
+    if(event.pointerType!=='touch' || ((active || busy) && !inCase) || touchLook || columns.selecting)return false;
     activateTouchMode();
+    if(inCase){
+      const slot=caseSlot(new THREE.Vector2(event.clientX/innerWidth*2-1,1-event.clientY/innerHeight*2));
+      if(slot)bridge.prewarmCaseCard(slot.card);
+    }
     touchLook={
-      pointerId:event.pointerId,
+      pointerId:event.pointerId,inCase,
       startX:event.clientX,startY:event.clientY,
       lastX:event.clientX,lastY:event.clientY,
       startedAt:performance.now(),moved:false,
@@ -915,6 +1184,7 @@ export async function initShowroom(bridge) {
     if(Math.hypot(event.clientX-touchLook.startX,event.clientY-touchLook.startY)>8) {
       touchLook.moved=true;dragged=true;
     }
+    if(touchLook.inCase)return true;
     camera.rotation.y-=dx*.0034;
     camera.rotation.x=THREE.MathUtils.clamp(camera.rotation.x-dy*.0034,-1.35,1.35);
     sceneDirty=true;event.preventDefault();
@@ -926,20 +1196,35 @@ export async function initShowroom(bridge) {
     const isTap=!cancelled && !look.moved && performance.now()-look.startedAt<650;
     suppressTouchClickUntil=performance.now()+700;
     touchLook=null;dragging=false;dragged=false;
-    if(isTap && !active && !busy && portal.inside) {
+    if(isTap && look.inCase && canPickCaseCard()){
+      selectInCase(new THREE.Vector2(event.clientX/innerWidth*2-1,1-event.clientY/innerHeight*2));
+    } else if(isTap && !active && !busy && portal.inside) {
       const pointer=new THREE.Vector2(event.clientX/innerWidth*2-1,1-event.clientY/innerHeight*2);
       activateColumn(columns.pick(pointer) || hoveredColumn);
     } else if(isTap && !active && !busy) {
-      const target=touchBinderAt(event.clientX,event.clientY) || hovered;
-      if(target)void open(target);
+      if(!browseCase(new THREE.Vector2(event.clientX/innerWidth*2-1,1-event.clientY/innerHeight*2))) {
+        const target=touchBinderAt(event.clientX,event.clientY) || hovered;
+        if(target)void open(target);
+      }
     }
     event.preventDefault();
     return true;
   }
-  canvas.addEventListener('pointermove',event=>{
+  function updatePointer(event){
     mousePoint.set(event.clientX/innerWidth*2-1,1-event.clientY/innerHeight*2);
+    if(canPickCaseCard() && event.pointerType!=='touch'){
+      hoverSlot(caseSlot(mousePoint));
+    }
+  }
+  // Dismissing the viewer can uncover a slot under a stationary pointer.
+  canvas.addEventListener('pointerenter',updatePointer);
+  canvas.addEventListener('pointermove',event=>{
+    updatePointer(event);
     if(event.pointerType==='touch')moveTouchLook(event);
   },{passive:false});
+  canvas.addEventListener('pointerleave',()=>{
+    if(canPickCaseCard())hoverSlot(null);
+  });
   canvas.addEventListener('pointerdown',event=>{
     if(beginTouchLook(event))return;
     if(event.pointerType!=='touch' && event.button===0){dragging=true;dragged=false;}
@@ -957,6 +1242,12 @@ export async function initShowroom(bridge) {
     camera.rotation.x=THREE.MathUtils.clamp(camera.rotation.x-e.movementY*.002,-1.35,1.35);
   });
   document.addEventListener('keydown',e=>{
+    if(active?.tradeCase && !busy && !e.repeat){
+      if(e.code==='Escape'){e.preventDefault();void close();return;}
+      if(!active.viewing && ['ArrowLeft','ArrowRight'].includes(e.code)){
+        e.preventDefault();void changeTray(e.code==='ArrowLeft'?-1:1);return;
+      }
+    }
     if (active || (document.pointerLockElement!==canvas && !fallback)) return;
     if(e.code==='Space'){e.preventDefault();if(!e.repeat){cancelPose();verticalMovement.jump();}}
     if(['ControlLeft','ControlRight'].includes(e.code))cancelPose();
@@ -1135,6 +1426,10 @@ export async function initShowroom(bridge) {
   }
   async function close() {
     if(!active || active.hand || busy) return;
+    if(active.tradeCase){
+      if(!active.viewing || !bridge.caseCardMoving())return returnFromCase();
+      return;
+    }
     busy=true; const item=active;
     restoreShowroomBuffers();
     // Request capture inside the return-button gesture, before the animation awaits.
@@ -1162,6 +1457,7 @@ export async function initShowroom(bridge) {
   }
   async function releaseBinderToHand() {
     if (!active || active.hand || busy) throw new Error('Binder is not ready');
+    if(active.tradeCase){await returnFromCase(true);return;}
     if(active.favorites){await close();return;}
     busy=true;
     const item=active;
@@ -1220,11 +1516,15 @@ export async function initShowroom(bridge) {
   window.addEventListener('showroom-return',close); hud.querySelector('#showroomReturn').onclick=close;
   openBinderButton.onclick=()=>{
     if(portal.inside){activateColumn();return;}
+    if(browseCase(center))return;
     if(hovered && !active && !busy)void open(hovered);
   };
   canvas.onclick=e=>{
-    if(active || busy)return;
     if(performance.now()<suppressTouchClickUntil)return;
+    const pointer=new THREE.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2);
+    if(canPickCaseCard()){selectInCase(pointer);return;}
+    if(active || busy)return;
+    if(document.pointerLockElement!==canvas && !dragged && browseCase(pointer))return;
     if(!touchMode && !columns.selecting && document.pointerLockElement!==canvas && canvas.requestPointerLock){lock();return;}
     if(portal.inside && !columns.selecting){
       const point=document.pointerLockElement===canvas?center:new THREE.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2);
@@ -1232,14 +1532,13 @@ export async function initShowroom(bridge) {
     }
     if(columns.selecting)return;
     if(document.pointerLockElement===canvas) {
-      if(hovered)void open(hovered);
+      if(!browseCase(center) && hovered)void open(hovered);
       return;
     }
     if(dragged)return;
     // Keep fallback binder interaction available in embedded browsers without
     // racing a capture request against opening the binder.
     if (fallback) {
-      const pointer=new THREE.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2);
       const hit=pickBinder(pointer);
       if(hit) {void open(hit);return;}
     }
@@ -1373,31 +1672,40 @@ export async function initShowroom(bridge) {
     if(!active&&!busy)stepBody(dt,fromX,fromZ,wasInside);else body.kx=body.kz=0;
     // Reserve the shared wallet-table footprint even when a visitor's private
     // directory fetch differs. Portal position and player coordinates agree.
-    const sharedRows=Math.ceil(multiplayer.seats.length/3);
+    const sharedRows=walletTableCount(multiplayer.seats);
     for(let row=sharedRowsBuilt;row<sharedRows;row++)if(!tables.some(table=>table.x===-3&&table.z===-row*5))addTable(-1,row);
     sharedRowsBuilt=sharedRows;
     if(sharedRows)endZ=Math.min(endZ,-sharedRows*5-3);
     portal.place(tables);
     speech.update(now,camera,document.pointerLockElement===canvas || touchMode || dragging ? center : mousePoint,!active && !busy && !portal.inside);
     camera.userData.pose=poseState.update(dt);
-    multiplayer.update(now,{speechVisible:!active && !busy,typing:chat.typing});
+    multiplayer.update(now,{speechVisible:!active && !busy,typing:chat.typing,view:active?.tradeCase?active.player:camera});
     ritualEffects.update(multiplayer.network.now());
     const escapeControls=!active && !busy && !fallback && document.pointerLockElement!==canvas && !leave.hidden;
     chat.update(escapeControls);if(!escapeControls)favoritesEmpty.hidden=true;favoritesButton.hidden=!favoritesReady || !escapeControls || columns.selecting;
     hoveredColumn=columns.update(now,document.pointerLockElement===canvas || touchMode?center:mousePoint,
       portal.inside && !active && !busy);
+    const aim=fallback && !touchMode && !dragging ? mousePoint : center;
+    const overCase=aimedAtCase(aim);
+    // Previous/next in the reader changes which pocket should be empty.
+    if(active?.tradeCase && active.viewing && !busy && active.lifted!==bridge.caseCardIndex()){
+      drawCaseWithLiftedCard(bridge.caseCardIndex());
+    }
     const oldHovered=hovered;
     hovered=null;
     if(!active) {
-      hovered=pickBinder(fallback && !touchMode && !dragging ? mousePoint : center);
-      outline.visible=!!hovered;
+      if(!overCase)hovered=pickBinder(aim);
+      outline.visible=overCase || !!hovered;
+      if(overCase && !caseOutlined)fitBinderOutline(tradeCase.group,tradeCase.closedBounds);
       if(hovered && (hovered!==oldHovered || sceneDirty)){fitBinderOutline(hovered.group); status.textContent=`${touchMode?'Tap':'Click'} to open ${hovered.entry.label || `${hovered.entry.walletAddress?.slice(0,4)}…${hovered.entry.walletAddress?.slice(-4)}`}`;}
       else if(!hovered && oldHovered && touchMode) status.textContent='Drag to look · Use the joystick to walk · Center and tap a binder';
       else if(!hovered && oldHovered && document.pointerLockElement===canvas) status.textContent='WASD to walk · Mouse to look · Approach a binder to open it';
       if(hovered && hovered!==oldHovered)warmNearby();
     }
-    openBinderButton.hidden=!touchMode || !(hovered || hoveredColumn) || Boolean(active || busy || columns.selecting);
+    caseOutlined=overCase;
+    openBinderButton.hidden=!touchMode || !(hovered || hoveredColumn || overCase) || Boolean(active || busy || columns.selecting);
     openBinderButton.textContent=hoveredColumn?(hoveredColumn.ritual?'Begin ritual':hoveredColumn.card?'Take card':'Place card'):'Open';
+    if(overCase)openBinderButton.setAttribute('aria-label','Open trade case');
     if(hoveredColumn)openBinderButton.setAttribute('aria-label',hoveredColumn.ritual?'Begin ritual with the three displayed cards':hoveredColumn.card?'Take displayed card into your hand':'Choose a card to display');
     if(!openBinderButton.hidden && hovered && hovered!==oldHovered) {
       openBinderButton.setAttribute('aria-label',`Open ${hovered.entry.label || hovered.entry.walletAddress || 'binder'}`);
@@ -1408,7 +1716,7 @@ export async function initShowroom(bridge) {
     const viewKey=camera.position.x*3.1+camera.position.y*5.3+camera.position.z*7.7+camera.quaternion.x*11.3+camera.quaternion.y*13.1+camera.quaternion.w*17.9;
     const restingView=!busy&&!sceneDirty&&!multiplayerDirty&&Math.abs(viewKey-lastViewKey)<1e-7;
     lastViewKey=viewKey;
-    if(!document.hidden && (!active || busy || sceneDirty || multiplayerDirty) && !(restingView && now-lastDrawAt<IDLE_FRAME_MS)) {
+    if(!document.hidden && !active?.viewing && !active?.preparingCard && (!active || busy || sceneDirty || multiplayerDirty) && !(restingView && now-lastDrawAt<IDLE_FRAME_MS)) {
       lastDrawAt=now;
       if(!portal.inside&&camera.position.y<=1.67)ripples.update(now,camera);
       floor.material.uniforms.rippleTime.value=now*.001;
@@ -1429,16 +1737,32 @@ export async function initShowroom(bridge) {
     flushModelWork();
     requestAnimationFrame(frame);
   }
-  function resize(){sceneDirty=true;renderer.setPixelRatio(showroomPixelRatio(resolution.ratio));renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+  function setRoomResolution(){
+    const walking=showroomPixelRatio(resolution.ratio);
+    const detail=Math.min(showroomMaxRatio,Math.sqrt(2500000/(innerWidth*innerHeight)));
+    renderer.setPixelRatio(active?.tradeCase?Math.max(walking,detail):walking);
+  }
+  function resize(){
+    sceneDirty=true;setRoomResolution();renderer.setSize(innerWidth,innerHeight);
+    camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+    if(active?.tradeCase && !busy){
+      hoverSlot(null);
+      frameCase(1);
+      if(active.viewing)drawCaseWithLiftedCard(active.lifted);
+    }
+  }
   window.addEventListener('resize',resize);resize();
   // Build the fixed seats once and load the two rows and table displays in
   // parallel. There is no need to repaint the room behind an opaque loader.
+  addTable(-1,0);
   for(const entry of bridge.collections) addBinder(entry);
   endZ=-Math.max(1,Math.ceil(bridge.collections.length/3))*5-3;
   await Promise.all([
     woodReady, bridge.collectionCoversReady(), refresh(true),
     addClearDisplay(), addReflectionDisplay(), addValkyrieDisplay(), addPackDisplay(),
   ]);
+  // Seating can deliver an existing ritual while the other displays load.
+  await ritualEffects.artworkReady;
   // The first normal frame includes shared seats, the doorway, shadows and
   // reflections. Only then can initShowroom resolve and the loader fade.
   const firstFrame=await new Promise(requestAnimationFrame);
@@ -1455,13 +1779,13 @@ export async function initShowroom(bridge) {
     void bridge.prewarm?.(binders[0]?.model);
   };
   setTimeout(prewarmBinder,2500);
-  return { releaseBinderToHand, beginHandView, endHandView, setHand:hand=>{favoritesReady=true;columns.setHand(hand);multiplayer.setHand(hand);} };
+  return { releaseBinderToHand, beginHandView, endHandView, refreshCaseHand, setHand:value=>{hand=value;refreshCaseHand();favoritesReady=true;columns.setHand(hand);multiplayer.setHand(hand);} };
 
   async function addClearDisplay() {
     const clearBinder=binders.find(item=>item.entry.collectionId==='clear');
     if(clearBinder) {
       try {
-        const {createShowroomDratini}=await import('./showroom-dratini.js?v=10');
+        const {createShowroomDratini}=await import('./showroom-dratini.js?v=11');
         const display=await createShowroomDratini(renderer,scene.environment);
         display.position.set(clearBinder.home.x+.35,.803+display.userData.tableHeightOffset,clearBinder.home.z+.57);
         display.rotation.y=-Math.PI/2;
@@ -1485,7 +1809,7 @@ export async function initShowroom(bridge) {
     const reflectionBinder=binders.find(item=>item.entry.collectionId==='reflection2');
     if(reflectionBinder) {
       try {
-        const {createShowroomGremlin}=await import('./showroom-gremlin.js?v=7');
+        const {createShowroomGremlin}=await import('./showroom-gremlin.js?v=8');
         const figure=await createShowroomGremlin();
         // Left from the aisle, with the feet on the tabletop and the face toward visitors.
         // Table top: .78 base + .046 extrusion + .006 bevel; allow .002 clearance.

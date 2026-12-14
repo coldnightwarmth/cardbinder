@@ -16,3 +16,15 @@ test('hand navigation wraps and returning a selected card clears the viewer',()=
  hand.remove(b.key);assert.equal(hand.selected,null);assert.equal(hand.adjacent(1),a);
  hand.remove(a.key);assert.equal(hand.adjacent(1),null);
 });
+test('reconnecting a local wallet borrow preserves the selected card and its slot',()=>{
+ const hand=createShowroomHandState(),origin={walletAddress:'user'},card={stableId:'clear:card-44'};
+ const held=hand.add(origin,card);
+ hand.select(held.key);
+ const synced=hand.add(origin,{...card,sharedId:'server-id'});
+ assert.equal(synced,held);
+ assert.equal(hand.selected.sharedId,'server-id');
+ assert.equal(hand.cards.length,1);
+ assert.equal(hand.has({walletAddress:'another-user'},card.stableId),false);
+ hand.remove(synced.key);
+ assert.equal(hand.has(origin,card.stableId),false);
+});

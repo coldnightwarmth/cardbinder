@@ -1,3 +1,4 @@
+import { caseHoldings, directoryOffers } from "./case-holdings.js";
 import {
   AuthProofError,
   assertSolanaAddress,
@@ -101,7 +102,7 @@ async function routeRequest(request, env, requestId) {
     return jsonResponse({ ok: true }, 200, request, env, { cacheControl: "no-store" });
   }
   if (url.pathname === `${API_PREFIX}/card-statuses` && request.method === "GET") {
-    const payload = await readLiveCardStatuses(env);
+    const payload = await readLiveCardStatuses(env, url.searchParams.get("collection"));
     return jsonResponse(payload, 200, request, env, {
       cacheControl: "public, max-age=300, stale-while-revalidate=43200",
     });
@@ -117,7 +118,7 @@ async function routeRequest(request, env, requestId) {
     const address = assertSolanaAddress(decodeURIComponent(holdingsMatch[1]));
     await applyRateLimit(request, env, "wallet-holdings", 120, 10 * 60 * 1000, address);
     const payload = await fetchLiveWalletHoldings(address, env);
-    await recordBinderSupportedCardCount(address, payload.supportedCardCount, payload.fetchedAt, env);
+    await recordBinderHoldings(address, payload, env);
     return jsonResponse(payload, 200, request, env, {
       cacheControl: "no-store",
       publicCors: true,
@@ -349,8 +350,10 @@ async function getPublicBinderDirectory(request, env, url) {
     ? Math.max(1, Math.min(MAX_BINDER_DIRECTORY_PAGE_SIZE, requestedLimit))
     : DEFAULT_BINDER_DIRECTORY_PAGE_SIZE;
   const cursor = decodeBinderDirectoryCursor(url.searchParams.get("cursor"));
+  const showroom = url.searchParams.get("v") === "3";
+  const caseColumn = showroom ? ", case_holdings_json" : "";
   let rowsStatement = env.DB.prepare(
-    `SELECT wallet_address, card_order_json, trade_card_ids_json, cover_json, supported_card_count,
+    `SELECT wallet_address, card_order_json, trade_card_ids_json, cover_json, supported_card_count${caseColumn},
             holdings_checked_at, created_at, updated_at
      FROM binder_profiles
      WHERE is_public = 1
@@ -359,7 +362,7 @@ async function getPublicBinderDirectory(request, env, url) {
   ).bind(limit + 1);
   if (cursor) {
     rowsStatement = env.DB.prepare(
-      `SELECT wallet_address, card_order_json, trade_card_ids_json, cover_json, supported_card_count,
+      `SELECT wallet_address, card_order_json, trade_card_ids_json, cover_json, supported_card_count${caseColumn},
               holdings_checked_at, created_at, updated_at
        FROM binder_profiles
        WHERE is_public = 1
@@ -381,7 +384,7 @@ async function getPublicBinderDirectory(request, env, url) {
   const lastRow = pageRows.at(-1);
   return jsonResponse(
     {
-      binders: pageRows.map(binderDirectoryEntry),
+      binders: pageRows.map(row => binderDirectoryEntry(row, showroom)),
       total: Number(countResult?.results?.[0]?.total || 0),
       nextCursor: rows.length > limit && lastRow
         ? encodeBinderDirectoryCursor(lastRow)
@@ -482,7 +485,8 @@ async function updateOwnerBinder(request, env) {
   const result = await env.DB.prepare(
     `UPDATE binder_profiles
      SET is_public = ?, is_discoverable = ?, card_order_json = ?, trade_card_ids_json = ?,
-         cover_json = ?, table_json = ?, revision = revision + 1, updated_at = ?
+         cover_json = ?, table_json = ?, revision = revision + 1, updated_at = ?,
+         case_holdings_json = CASE WHEN ? THEN case_holdings_json ELSE NULL END
      WHERE wallet_address = ? AND revision = ?`,
   ).bind(
     document.isPublic ? 1 : 0,
@@ -492,6 +496,7 @@ async function updateOwnerBinder(request, env) {
     JSON.stringify(document.cover),
     JSON.stringify(document.table),
     now,
+    document.isPublic ? 1 : 0,
     session.wallet_address,
     document.revision,
   ).run();
@@ -871,16 +876,18 @@ function binderDocument(address, row) {
   };
 }
 
-function binderDirectoryEntry(row) {
+function binderDirectoryEntry(row, showroom = false) {
   const walletAddress = String(row?.wallet_address || "");
   const savedCardOrder = parseStoredJson(row?.card_order_json, []);
   const tradeCardIds = parseStoredJson(row?.trade_card_ids_json, []);
+  const snapshot = showroom && parseStoredJson(row.case_holdings_json, null);
   const fullCover = binderDirectoryCover(row?.cover_json);
   const hasCustomArtwork = Boolean(fullCover.artworkDataUrl);
   delete fullCover.artworkDataUrl;
   return {
     walletAddress,
     savedCardCount: Array.isArray(savedCardOrder) ? savedCardOrder.length : 0,
+    ...(snapshot ? { caseCardIds: directoryOffers(snapshot, Array.isArray(tradeCardIds) ? tradeCardIds : []) } : {}),
     tradeCardCount: Array.isArray(tradeCardIds) ? new Set(tradeCardIds).size : 0,
     supportedCardCount: Number.isInteger(row?.supported_card_count)
       ? Math.max(0, row.supported_card_count)
@@ -896,20 +903,29 @@ function binderDirectoryEntry(row) {
   };
 }
 
-async function recordBinderSupportedCardCount(address, cardCount, checkedAt, env) {
-  if (!Number.isInteger(cardCount) || cardCount < 0) return;
-  const timestamp = Number.isInteger(checkedAt) && checkedAt > 0 ? checkedAt : Date.now();
+// Reuse the wallet scan already performed by the binder and scheduled refresh.
+// No visitor should trigger an upstream ownership scan for every seat.
+async function recordBinderHoldings(address, holdings, env) {
+  const { supportedCardCount: count, fetchedAt } = holdings;
+  if (!Number.isInteger(count) || count < 0) return;
+  const timestamp = Number.isInteger(fetchedAt) && fetchedAt > 0 ? fetchedAt : Date.now();
+  let snapshot = null;
+  try {
+    snapshot = JSON.stringify(caseHoldings(holdings));
+  } catch (error) {
+    // A catalog deployment in progress must not break wallet lookups.
+    console.warn("Unable to prepare the trade case snapshot", error);
+  }
   await env.DB.prepare(
     `UPDATE binder_profiles
-     SET supported_card_count = ?, holdings_checked_at = ?
+     SET supported_card_count = ?, holdings_checked_at = ?,
+         case_holdings_json = CASE WHEN is_public = 1 THEN ? ELSE NULL END
      WHERE wallet_address = ?
-       AND (
-         supported_card_count IS NULL
-         OR supported_card_count != ?
-         OR holdings_checked_at IS NULL
-         OR holdings_checked_at < ?
-       )`,
-  ).bind(cardCount, timestamp, address, cardCount, timestamp - 60 * 60 * 1000).run();
+       AND (holdings_checked_at IS NULL OR holdings_checked_at <= ?)
+       AND (supported_card_count IS NULL OR supported_card_count != ?
+         OR holdings_checked_at IS NULL OR holdings_checked_at < ?
+         OR (is_public = 1 AND case_holdings_json IS NOT ?))`,
+  ).bind(count, timestamp, snapshot, address, timestamp, count, timestamp - 60 * 60 * 1000, snapshot).run();
 }
 
 async function refreshPublicBinderSupportedCardCounts(env) {
@@ -930,12 +946,7 @@ async function refreshPublicBinderSupportedCardCounts(env) {
       nextIndex += 1;
       try {
         const holdings = await fetchLiveWalletHoldings(address, env);
-        await recordBinderSupportedCardCount(
-          address,
-          holdings.supportedCardCount,
-          holdings.fetchedAt,
-          env,
-        );
+        await recordBinderHoldings(address, holdings, env);
       } catch (error) {
         console.error("Unable to refresh public binder holdings", { address, error });
       }

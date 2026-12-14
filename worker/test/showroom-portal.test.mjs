@@ -42,7 +42,7 @@ test('portal masking stays on the final card but off its refraction framebuffer'
  object.onAfterRender({},null,null,null,material);assert.equal(material.stencilWrite,true);
 });
 
-test('full-view crossings retain one render pass and the same scene camera in both directions',async()=>{
+async function portalFixture(){
  const {readFile}=await import('node:fs/promises');
  const THREE=await import('../../vendor/three.module.js');
  const source=(await readFile(new URL('../../showroom-portal.js',import.meta.url),'utf8'))
@@ -52,8 +52,35 @@ test('full-view crossings retain one render pass and the same scene camera in bo
  const {createShowroomPortal}=await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
  const calls=[],scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(65,1.4,.05,600);
  scene.background=new THREE.Color(0x181d23);
- const renderer={capabilities:{getMaxAnisotropy:()=>1},render:(scene,camera)=>calls.push({scene,camera}),clearDepth(){},autoClear:true};
+ const renderer={capabilities:{getMaxAnisotropy:()=>1},render:(scene,camera)=>calls.push({
+   scene,camera,frameVisible:scene.getObjectByName('showroom-portal')?.visible,
+  }),clearDepth(){},autoClear:true};
  const portal=createShowroomPortal({renderer,scene,camera,canWalkOutside:()=>true});
+ return {calls,scene,camera,renderer,portal};
+}
+
+test('the arch shares lighting across the threshold and preserves shading around the curve',async()=>{
+ const {scene,portal}=await portalFixture();
+ const frame=scene.getObjectByName('showroom-portal').children[0];
+ const inside=portal.room.children.find(mesh=>mesh.geometry===frame.geometry);
+ assert.equal(inside.material,frame.material);
+ assert.ok(frame.material.isMeshBasicMaterial && frame.material.vertexColors);
+ const {color,normal}=frame.geometry.attributes;
+ const lightFor=(axis,direction)=>{
+  let closest=0;
+  for(let i=1;i<normal.count;i++){
+   if((normal.getComponent(i,axis)-normal.getComponent(closest,axis))*direction>0)closest=i;
+  }
+  assert.ok(normal.getComponent(closest,axis)*direction>.999);
+  return color.getX(closest);
+ };
+ assert.equal(lightFor(2,1),lightFor(2,-1));
+ assert.equal(lightFor(0,1),lightFor(0,-1));
+ assert.ok(lightFor(1,-1)<lightFor(0,1));
+});
+
+test('full-view crossings retain one render pass and the same scene camera in both directions',async()=>{
+ const {calls,scene,camera,portal}=await portalFixture();
  camera.position.set(0,1.72,portal.z+.1);portal.render();
  assert.equal(calls.length,1);const roomCamera=calls[0].camera;assert.equal(calls[0].scene,portal.room);
  calls.length=0;portal.move(0,-.2);portal.render();
@@ -65,20 +92,14 @@ test('full-view crossings retain one render pass and the same scene camera in bo
 });
 
 test('threshold rotation keeps a partial aperture mask on both sides, including exactly on the plane',async()=>{
- const {readFile}=await import('node:fs/promises');const THREE=await import('../../vendor/three.module.js');
- const source=(await readFile(new URL('../../showroom-portal.js',import.meta.url),'utf8'))
-  .replace("from 'three'",`from '${new URL('../../vendor/three.module.js',import.meta.url).href}'`)
-  .replace("'./showroom-portal-layout.mjs?v=2'",`'${new URL('../../showroom-portal-layout.mjs',import.meta.url).href}'`)
-  .replace("'./showroom-scene-index.mjs'",`'${new URL('../../showroom-scene-index.mjs',import.meta.url).href}'`);
- const {createShowroomPortal}=await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
- const calls=[],scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(65,1.4,.05,600);scene.background=new THREE.Color(0x181d23);
- const renderer={capabilities:{getMaxAnisotropy:()=>1},render:(scene,camera)=>calls.push({scene,camera}),clearDepth(){},autoClear:true};
- const portal=createShowroomPortal({renderer,scene,camera,canWalkOutside:()=>true});
+ const {calls,scene,camera,renderer,portal}=await portalFixture();
  for(const inside of [false,true]){
   if(inside){camera.position.set(0,1.72,portal.z+.1);portal.move(0,-.2);}
-  for(const distance of [.1,.001,0])for(const yaw of [Math.PI/2-.2,Math.PI/2,Math.PI/2+.2]){
+  for(const distance of [.1,.001,0])for(const yaw of [Math.PI/2-.2,Math.PI/2,Math.PI/2+.2,-Math.PI/2]){
    camera.position.set(.65,1.72,inside?-distance:portal.z+distance);camera.rotation.set(-.18,yaw,0);calls.length=0;portal.render();
    assert.equal(calls.length,4,'sideways view must composite both spaces, never switch the whole screen');
+   const exterior=calls.find(call=>call.scene===scene);
+   assert.equal(exterior?.frameVisible,true,'keep the exterior trim and its floor reflection during both passes');
    const mask=portal.surface.material;assert.equal(portal.surface.frustumCulled,false);
    assert.equal(mask.uniforms.planeZ.value,inside?0:portal.z,'aperture plane does not move with the eye');
    assert.equal(mask.uniforms.travelSign.value,inside?1:-1);

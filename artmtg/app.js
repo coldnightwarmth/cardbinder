@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import { TrackballControls } from "../vendor/TrackballControls.js";
 
-const ASSET_VERSION = Date.now().toString(36);
+import previewForCrop from "./previews.mjs?v=1";
+
+// Art files are static. A per-visit timestamp prevented reuse across visits.
+const ASSET_VERSION = "art-1";
 
 const TEMPLATE_FILES = [
   "blackcard.png",
@@ -411,7 +414,7 @@ const BINDER_GLOSS_ACTIVE_OPACITY = 0.034;
 const BINDER_SEAM_REST_OPACITY = 0.28;
 const BINDER_SEAM_ACTIVE_OPACITY = 0.44;
 const BINDER_CARD_VIEW_TRANSITION_MS = 820;
-const BINDER_TEXTURE_CONCURRENCY = 10;
+const BINDER_TEXTURE_CONCURRENCY = 5;
 const INDIVIDUAL_TO_BINDER_WHEEL_THRESHOLD = 1560;
 const BINDER_TO_INDIVIDUAL_WHEEL_THRESHOLD = 680;
 const VIEW_SWITCH_WHEEL_IDLE_MS = 900;
@@ -551,6 +554,9 @@ let binderResizeFrame = 0;
 let binderLastWidth = 0;
 let binderLastHeight = 0;
 let binderBuildToken = 0;
+let binderTextureWindow = "";
+const readyBinderCards = new Set();
+let binderTextureGeneration = 0;
 let binderIndexesKey = "";
 let binderStateSignature = "";
 let binderPageCount = 1;
@@ -1179,6 +1185,8 @@ function startBinderRenderLoop() {
 }
 
 function stopBinderRenderLoop() {
+  binderTextureGeneration++;
+  binderTextureWindow = "";
   if (!binderAnimationFrame) return;
   cancelAnimationFrame(binderAnimationFrame);
   binderAnimationFrame = 0;
@@ -1272,7 +1280,7 @@ async function updateBinderItems(indexes) {
     updateBinderPageControls();
     resizeBinderRenderer();
     renderBinderSceneOnce();
-    loadBinderCardTexturesProgressively(indexes, token);
+    prepareBinderWindow();
   } catch (error) {
     console.error(error);
     if (token === binderBuildToken) {
@@ -1298,63 +1306,54 @@ async function mapWithConcurrency(items, limit, mapper) {
   return results;
 }
 
-async function loadBinderCardTexturesProgressively(indexes, token) {
-  const loadOrder = getBinderTextureLoadOrder(indexes);
-  try {
-    await mapWithConcurrency(loadOrder, BINDER_TEXTURE_CONCURRENCY, async (artIndex) => {
-      const texture = await getBinderCardTexture(artIndex);
-      if (token !== binderBuildToken) return;
-      if (applyBinderTextureToCards(artIndex, texture)) {
-        requestBinderRenderOnce();
-      }
-    });
-  } catch (error) {
-    if (token === binderBuildToken) {
-      console.error(error);
-    }
-  }
+// A spread contains the left page's reverse and the right page's front.
+// Keep the old frame until the entire destination is textured. Include the
+// sheets crossed by a drag or shuffle, then warm just the neighboring turns.
+function binderSpreadIndexes(turn) {
+  const middle = turn * BINDER_PAGE_SLOTS;
+  return binderVisibleIndexes.slice(Math.max(0, middle - BINDER_SIDE_SLOTS), middle + BINDER_SIDE_SLOTS);
 }
 
-function getBinderTextureLoadOrder(indexes) {
-  const pageCount = Math.max(1, Math.ceil(indexes.length / BINDER_PAGE_SLOTS));
-  const currentTurn = clamp(Math.round(binderTargetTurn), 0, pageCount);
-  const centerPage = clamp(currentTurn >= pageCount ? pageCount - 1 : currentTurn, 0, pageCount - 1);
-  const seenPages = new Set();
-  const positions = [];
+function prepareBinderWindow() {
+  if (!binderPages.length || !isGalleryOpen || !isBinderMode) return false;
+  const target = clamp(Math.round(binderTargetTurn), 0, binderPageCount);
+  const from = Math.floor(Math.min(binderTurn, binderTargetTurn));
+  const to = Math.ceil(Math.max(binderTurn, binderTargetTurn));
+  const key = [binderBuildToken, target, from, to].join("/");
+  if (key === binderTextureWindow) return binderLoading.hidden;
 
-  const addPage = (pageIndex) => {
-    if (pageIndex < 0 || pageIndex >= pageCount || seenPages.has(pageIndex)) return;
-    seenPages.add(pageIndex);
-    const start = pageIndex * BINDER_PAGE_SLOTS;
-    const end = Math.min(start + BINDER_PAGE_SLOTS, indexes.length);
-    for (let position = start; position < end; position += 1) {
-      positions.push(position);
+  binderTextureWindow = key;
+  const generation = ++binderTextureGeneration;
+  const missing = new Set();
+  for (let turn = from; turn <= to; turn++) {
+    for (const index of binderSpreadIndexes(turn)) if (!readyBinderCards.has(index)) missing.add(index);
+  }
+  binderLoading.hidden = !missing.size;
+  const active = () => generation === binderTextureGeneration && isGalleryOpen && isBinderMode;
+  async function load(index) {
+    if (!active() || readyBinderCards.has(index)) return;
+    try {
+      const texture = await getBinderCardTexture(index);
+      if (!active()) return;
+      if (applyBinderTextureToCards(index, texture)) readyBinderCards.add(index);
+    } catch (error) {
+      console.warn("Binder image unavailable", error);
     }
-  };
-
-  if (currentTurn <= 0) {
-    addPage(0);
-  } else if (currentTurn >= pageCount) {
-    addPage(pageCount - 1);
-  } else {
-    addPage(currentTurn - 1);
-    addPage(currentTurn);
   }
-
-  for (let distance = 0; seenPages.size < pageCount && distance <= pageCount; distance += 1) {
-    addPage(centerPage + distance);
-    addPage(centerPage - distance);
+  async function prepare() {
+    if (missing.size) {
+      await mapWithConcurrency([...missing], BINDER_TEXTURE_CONCURRENCY, load);
+      if (!active()) return;
+      binderLoading.hidden = true;
+      startBinderRenderLoop();
+    }
+    // Wait until the turn settles before spending bandwidth on another spread.
+    if (from !== to) return;
+    const adjacent = [target + 1, target - 1].filter(turn => turn >= 0 && turn <= binderPageCount);
+    await mapWithConcurrency(adjacent.flatMap(binderSpreadIndexes), 3, load);
   }
-
-  const seenArt = new Set();
-  const ordered = [];
-  for (const position of positions) {
-    const artIndex = indexes[position];
-    if (!Number.isInteger(artIndex) || seenArt.has(artIndex)) continue;
-    seenArt.add(artIndex);
-    ordered.push(artIndex);
-  }
-  return ordered;
+  void prepare();
+  return !missing.size;
 }
 
 function applyBinderTextureToCards(artIndex, texture) {
@@ -1369,6 +1368,9 @@ function applyBinderTextureToCards(artIndex, texture) {
 }
 
 function clearBinderRoot() {
+  binderTextureGeneration++;
+  binderTextureWindow = "";
+  readyBinderCards.clear();
   if (!binderRoot) return;
 
   for (const child of binderRoot.children) {
@@ -2007,6 +2009,7 @@ function updateBinderDrag(event) {
     const pageDelta = -(deltaX / Math.max(rect.width, 1)) / 0.26;
     binderTargetTurn = clamp(binderDrag.startTurn + pageDelta, 0, binderPageCount);
     if (Math.abs(pageDelta) > 0.002) binderBendDirection = Math.sign(pageDelta);
+    if (!prepareBinderWindow()) return;
     binderTurn = binderTargetTurn;
     updateBinderPageTransforms();
     updateBinderPageControls();
@@ -2700,13 +2703,17 @@ function updateBinderAnimation() {
     return false;
   }
 
+  if (!prepareBinderWindow()) return false;
   let turnActive = Boolean(binderDrag);
   if (!binderDrag) {
     const delta = binderTargetTurn - binderTurn;
     if (Math.abs(delta) > 0.0015) binderBendDirection = Math.sign(delta);
     binderTurn += delta * 0.16;
     turnActive = Math.abs(delta) >= 0.0015;
-    if (!turnActive) binderTurn = binderTargetTurn;
+    if (!turnActive) {
+      binderTurn = binderTargetTurn;
+      prepareBinderWindow();
+    }
   }
 
   updateBinderPageTransforms();
@@ -3111,6 +3118,7 @@ function requestBinderRenderOnce() {
 
 function renderBinderSceneOnce() {
   if (!binderRenderer || !binderScene || !binderCamera) return;
+  if (binderPages.length && !prepareBinderWindow()) return;
   updateBinderPageTransforms();
   updateBinderCameraFrame(true);
   binderRenderer.render(binderScene, binderCamera);
@@ -3658,8 +3666,10 @@ function canShowArtMagnifier() {
 }
 
 async function createFrontTexture(item, templateFile, options = {}) {
+  const preview = options.renderer === binderRenderer && binderRenderer && !item.customCrop
+    ? previewForCrop(item.favoriteKey) : null;
   const [art, template] = await Promise.all([
-    loadImage(item.cropUrl),
+    preview ? loadImage(preview).catch(() => loadImage(item.cropUrl)) : loadImage(item.cropUrl),
     loadImage(urlFor("assets/card templates", templateFile))
   ]);
 

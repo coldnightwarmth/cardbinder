@@ -105,7 +105,7 @@ test('table instance chunks preserve every vertex and exact per-chunk culling bo
   const merger = vm.createContext({ ...THREE, console });
   vm.runInContext(utils.slice(utils.indexOf('function mergeGeometries('), utils.indexOf('export function deepCloneAttribute(')), merger);
   const scene = new THREE.Scene(),tables = [];
-  const context = vm.createContext({ THREE, scene, tables, mergeGeometries: merger.mergeGeometries,
+  const context = vm.createContext({ THREE, scene, tables, chairsFor: () => [], installChairs() {}, mergeGeometries: merger.mergeGeometries,
     wood: new THREE.MeshStandardMaterial(),metal: new THREE.MeshStandardMaterial(),trim: new THREE.MeshStandardMaterial() });
   vm.runInContext(implementation('  function box(', '  function createEvilTableGhost('), context);
   vm.runInContext(implementation('  function roundedSlab(', '  const modelQueue='), context);

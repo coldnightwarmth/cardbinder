@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {freshRoom,applyAction,finishRitual,expireWallArt,ritualRecipe,RITUAL_MS,WALL_ART_MS} from '../src/showroom-state.js';
-import {DRIFELLA_IDS,PIXEL_MOSAIC_IDS} from '../src/showroom-ritual-catalog.js';
+import {DRIFELLA_IDS,PIXEL_MOSAIC_IDS} from '../../showroom-ritual-catalog.mjs';
 import {CARD_NFT_2S} from '../../cardnft2-data.js';
 import {CARD_NFT_2_TRAITS} from '../../cardnft2-traits.js';
 import {Showroom} from '../src/showroom.js';
@@ -61,4 +61,43 @@ test('camera setting persists across later unrelated rituals, replaces, and rese
  state.sync({id:3,kind:'quarter',recipients:['a']},'a');assert.equal(state.mode,'quarter');
  const refreshed=context.createRitualCameraState(()=>assert.fail('late/refresh must not inherit camera effect'));refreshed.sync(effect,'new-session');assert.equal(refreshed.mode,null);
  assert.equal(context.ritualPixelRatio('native',2,.6),2);assert.equal(context.ritualPixelRatio('quarter',2,.75),.5);assert.equal(context.ritualPixelRatio(null,2,.6),.6);
+});
+
+test('only a live or summoning triptych adds an artwork load to the room reveal', async () => {
+ const three=await import('../../vendor/three.module.min.js');
+ let complete,requests=0,uploads=0;
+ class TextureLoader {
+  loadAsync(){requests++;return new Promise(resolve=>{complete=resolve;});}
+ }
+ const runtime=vm.createContext({THREE:{...three,TextureLoader},performance,URL,PORTAL_ROOM_SIZE:10,WALL_ART_MS});
+ vm.runInContext(source.slice(source.indexOf('export function createRitualCameraState'))
+  .replaceAll('export ','').replace('import.meta.url',JSON.stringify(import.meta.url)),runtime);
+ const room=new three.Scene();
+ const effects=runtime.createShowroomRitualEffects({
+  room, renderer:{capabilities:{getMaxAnisotropy:()=>4},initTexture(){uploads++;}},onDirty(){},onCameraChange(){},
+ });
+ const kind='drif-triptych';
+ effects.sync({},'player',100);
+ effects.sync({wallArt:{kind,expiresAt:90}},'player',100);
+ assert.equal(requests,0);
+ effects.sync({ritual:{kind}},'player',100);
+ effects.sync({wallArt:{kind,expiresAt:500}},'player',120);
+ assert.equal(requests,1);
+ assert.equal(room.children[0].visible,false);
+ complete(new three.Texture());
+ await effects.artworkReady;
+ effects.update(130);
+ assert.equal(uploads,1);
+ assert.equal(room.children[0].visible,true);
+ effects.update(510);
+ assert.equal(room.children[0].visible,false);
+ effects.localRitual(kind,false,true,600);
+ assert.equal(room.children[0].visible,false);
+ effects.localRitual(kind,true,true,700);
+ assert.equal(room.children[0].visible,true);
+ assert.equal(requests,1);
+ effects.update(700+WALL_ART_MS);
+ assert.equal(room.children[0].visible,false);
+ effects.localRitual('native',true,true,800+WALL_ART_MS);
+ assert.equal(effects.cameraMode,'native');
 });

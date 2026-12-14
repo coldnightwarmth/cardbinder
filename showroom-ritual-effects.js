@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {WALL_ART_MS} from './showroom-ritual.mjs?v=3';
 import {PORTAL_ROOM_SIZE} from './showroom-portal-layout.mjs?v=2';
 
 // Page-local only: reconnects keep the current effect; a refresh creates a new
@@ -26,17 +27,47 @@ export function createShowroomRitualEffects({room,renderer,onCameraChange,onDirt
   art.name='drif-triptych-summon';art.position.set(PORTAL_ROOM_SIZE/2-.025,art.geometry.parameters.height/2+.45,-PORTAL_ROOM_SIZE/2);art.rotation.y=-Math.PI/2;
   art.visible=false;room.add(art);
   let wallArt=null,ready=false;
-  const texture=new THREE.TextureLoader().load(new URL('./assets/showroom/rituals/drif-triptych.jpg',import.meta.url).href,
-    loaded=>{renderer.initTexture(loaded);ready=true;onDirty();},undefined,error=>console.warn('Ritual artwork unavailable',error));
-  texture.colorSpace=THREE.SRGBColorSpace;
-  texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());material.map=texture;
+  let loading=null, retryAt=0;
+  function prepareArtwork() {
+    if (loading || ready || performance.now() < retryAt) return;
+    loading=new THREE.TextureLoader().loadAsync(new URL('./assets/showroom/rituals/drif-triptych.jpg',import.meta.url).href)
+      .then(loaded=>{
+        loaded.colorSpace=THREE.SRGBColorSpace;
+        loaded.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+        renderer.initTexture(loaded);
+        material.map=loaded;
+        material.needsUpdate=true;
+        ready=true;
+        onDirty();
+      }).catch(error=>{
+        retryAt=performance.now()+10000;
+        console.warn('Ritual artwork unavailable',error);
+      }).finally(()=>{loading=null;});
+  }
   function update(now){
     const visible=ready&&wallArt?.kind==='drif-triptych'&&wallArt.expiresAt>now;
     if(art.visible!==!!visible){art.visible=!!visible;onDirty();}
   }
   return {
     get cameraMode(){return cameraState.mode;},
-    sync(state,playerId,now){wallArt=state.wallArt||null;cameraState.sync(state.lastRitualEffect,playerId);update(now);},
+    get artworkReady(){return loading;},
+    localRitual(kind,done,inside,now){
+      if(!kind)return;
+      if(kind==='drif-triptych'){
+        prepareArtwork();
+        if(done)wallArt={kind,expiresAt:now+WALL_ART_MS};
+      }else if(done && inside){
+        cameraState.sync({id:now,kind,recipients:['local']},'local');
+      }
+      update(now);
+    },
+    sync(state,playerId,now){
+      wallArt=state.wallArt||null;
+      // Warm during the summoning animation, or immediately on joining an active room.
+      if(state.ritual?.kind==='drif-triptych' || (wallArt?.kind==='drif-triptych' && wallArt.expiresAt>now))prepareArtwork();
+      cameraState.sync(state.lastRitualEffect,playerId);
+      update(now);
+    },
     update,
   };
 }

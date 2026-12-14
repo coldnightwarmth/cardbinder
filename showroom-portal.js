@@ -39,7 +39,18 @@ export function createShowroomPortal({ renderer, scene, camera, canWalkOutside, 
   const frameGeometry = new THREE.ExtrudeGeometry(frameShape,{depth:.24,bevelEnabled:true,
     bevelSegments:2,steps:1,bevelSize:.025,bevelThickness:.025,curveSegments:48});
   frameGeometry.translate(0,0,-.12);
-  const frameMaterial = new THREE.MeshStandardMaterial({color:0xe7e5df,roughness:.7,metalness:.04});
+  // The portal cuts through the middle of each post. Bake the showroom's
+  // soft light into the static trim so both passes shade the cut identically.
+  // Mirror the front light onto the back and keep the crown's underside dimmer.
+  const normals=frameGeometry.getAttribute('normal');
+  const lighting=new THREE.BufferAttribute(new Float32Array(normals.count*3),3);
+  for(let i=0;i<normals.count;i++){
+    const y=normals.getY(i),z=normals.getZ(i);
+    const light=1.22+.9*z*z+.4*y;
+    lighting.setXYZ(i,light,light,light);
+  }
+  frameGeometry.setAttribute('color',lighting);
+  const frameMaterial = new THREE.MeshBasicMaterial({color:0xe7e5df,vertexColors:true});
   const entrance = new THREE.Group(); entrance.name='showroom-portal'; scene.add(entrance);
   entrance.add(new THREE.Mesh(frameGeometry,frameMaterial));
   room.add(new THREE.Mesh(frameGeometry,frameMaterial));
@@ -171,7 +182,7 @@ export function createShowroomPortal({ renderer, scene, camera, canWalkOutside, 
     if(!visible)return;
     const destinationCamera=inside?exteriorCamera:roomCamera;
     const destination=inside?scene:room;
-    const background=destination.background,autoClear=renderer.autoClear,entranceVisible=entrance.visible;
+    const background=destination.background,autoClear=renderer.autoClear;
     stencilStates.clear();
     for(const object of (inside?sceneIndex:roomIndex).renderables) {
       for(const material of (Array.isArray(object.material)?object.material:[object.material])) {
@@ -186,10 +197,13 @@ export function createShowroomPortal({ renderer, scene, camera, canWalkOutside, 
       renderer.clearDepth();
       backgroundMaterial.color.copy(background);
       renderer.render(backgroundScene,backgroundCamera);
-      destination.background=null;entrance.visible=false;
+      // The trim straddles the doorway. The depth clear discards the far half
+      // of the first pass inside the opening, so keep the destination frame
+      // in the masked pass too. The exterior floor also needs it to reflect.
+      destination.background=null;
       renderer.render(destination,destinationCamera);
     } finally {
-      destination.background=background;entrance.visible=entranceVisible;renderer.autoClear=autoClear;
+      destination.background=background;renderer.autoClear=autoClear;
       for(const [material,values] of stencilStates) {
         [material.stencilWrite,material.stencilRef,material.stencilFunc]=values;
       }

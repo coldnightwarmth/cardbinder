@@ -67,13 +67,17 @@ export function createContactShadows({scene,light=new THREE.Vector3(-3,9,4),onCh
   const axisA=new THREE.Vector3(),axisB=new THREE.Vector3(),axisC=new THREE.Vector3();
   const matrix=new THREE.Matrix4(),position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
   // Fit a rotated rectangle to the object's footprint on the table.
-  function place(index,object) {
+  function place(index,object,footprint) {
     object.updateMatrixWorld(true);world.copy(object.matrixWorld);
-    // Bounds in the object's own frame: measure it with its transform set aside.
-    saved.copy(object.matrix);const auto=object.matrixAutoUpdate,parent=object.parent;
-    object.matrixAutoUpdate=false;object.matrix.identity();object.parent=null;object.updateMatrixWorld(true);
-    local.setFromObject(object);
-    object.parent=parent;object.matrix.copy(saved);object.matrixAutoUpdate=auto;object.updateMatrixWorld(true);
+    // A carrying handle can extend far beyond the actual contact patch.
+    if(footprint)local.copy(footprint);
+    else {
+      // Bounds in the object's own frame: measure it with its transform set aside.
+      saved.copy(object.matrix);const auto=object.matrixAutoUpdate,parent=object.parent;
+      object.matrixAutoUpdate=false;object.matrix.identity();object.parent=null;object.updateMatrixWorld(true);
+      local.setFromObject(object);
+      object.parent=parent;object.matrix.copy(saved);object.matrixAutoUpdate=auto;object.updateMatrixWorld(true);
+    }
     if(local.isEmpty())return false;
     // The local axis that lies longest along the table sets the rectangle's direction.
     world.extractBasis(axisA,axisB,axisC);
@@ -105,10 +109,10 @@ export function createContactShadows({scene,light=new THREE.Vector3(-3,9,4),onCh
   return {
     mesh,
     // Returns a handle for setLift()/move(), or -1 when the object has no size yet.
-    add(object){
+    add(object,footprint){
       if(mesh.count>=capacity)return -1;
       const index=mesh.count;
-      if(!place(index,object))return -1;
+      if(!place(index,object,footprint))return -1;
       mesh.count++;lifts.setX(index,0);lifts.needsUpdate=true;onChange();return index;
     },
     move(index,object){if(index>=0&&index<mesh.count&&place(index,object))onChange();},

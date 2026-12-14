@@ -6,8 +6,25 @@ import {
   buildClearStatusCards,
   buildPonchoStatusCards,
   fetchLiveWalletHoldings,
+  readLiveCardStatuses,
   testing,
 } from "../src/live-data.js";
+
+test("a single-collection request only reads and checks freshness for that collection", async () => {
+  const queries = [];
+  const DB = { prepare(sql) {
+    assert.match(sql, /WHERE collection_id = \?/);
+    return { bind(id) {
+      queries.push(id);
+      return { all: async () => ({ results: [
+        { collection_id: id, snapshot_json: "[]", refreshed_at: Date.now() },
+      ] }) };
+    } };
+  } };
+  const result = await readLiveCardStatuses({ DB }, "clear");
+  assert.deepEqual(queries, ["clear"]);
+  assert.deepEqual(Object.keys(result.collections), ["clear"]);
+});
 
 test("Card NFT 2 live assets replace in-pack status and current mint", () => {
   const cards = buildCardNft2StatusCards([

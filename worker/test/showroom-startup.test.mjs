@@ -44,6 +44,7 @@ test('entry waits for both rows, all covers, wood and exhibits, then paints befo
   bridge:{collections:['a','b','c'],collectionCoversReady:()=>pending('emblems')},
   addBinder:id=>events.push(id),endZ:0,previous:0,busy:true,woodReady:pending('wood'),
   portal:{prepare:async()=>{}},frame:now=>events.push(now),
+  ritualEffects:{artworkReady:null},
   refresh:initial=>{assert.equal(initial,true);return pending('directory');},
   requestAnimationFrame:fn=>frames.push(fn),
   addClearDisplay:()=>pending('clear'),addReflectionDisplay:()=>pending('reflection'),
@@ -55,7 +56,11 @@ test('entry waits for both rows, all covers, wood and exhibits, then paints befo
  await tick();
  assert.equal(frames.length,0);
  assert.equal(context.busy,true);
+ context.ritualEffects.artworkReady=pending('triptych');
  finish.pack();
+ await tick();
+ assert.equal(frames.length,0,'artwork announced during seating must be ready before the reveal');
+ finish.triptych();
  await tick();
  assert.equal(frames.length,1);
  frames.shift()(123);
@@ -74,6 +79,7 @@ test('initial directory waits for pagination, shared seats, artwork and tabletop
   bridge:{list:async cursor=>cursor?pending('page2'):{binders:[{walletAddress:'a'}],nextCursor:'next'}},
   multiplayer:{registerSeats:()=>pending('seats'),seats:['b','a']},
   addBinder:entry=>{inserted.push(entry.walletAddress);return {displayReady:pending(entry.walletAddress)};},
+  updateTradeCase:entries=>{assert.equal(entries.length,2);return pending('offers');},
   loadFloorFronts:items=>{assert.equal(items.length,2);return pending('covers');},
  });
  vm.runInContext(room.slice(start,end),context);
@@ -86,7 +92,7 @@ test('initial directory waits for pagination, shared seats, artwork and tabletop
  finish.seats();
  await tick();
  assert.deepEqual(inserted,['b','a']);
- finish.a();finish.covers();
+ finish.a();finish.covers();finish.offers();
  await tick();
  assert.equal(context.directoryLoading,true);
  finish.b();

@@ -1,9 +1,9 @@
 import { applyPedestalResinLighting } from './showroom-resin.mjs?v=5';
 import * as THREE from 'three';
 import { createDisplayPreparer } from './showroom-display-preparation.mjs';
-import { ritualPose } from './showroom-ritual.mjs?v=2';
+import { ritualPose, ritualRecipe } from './showroom-ritual.mjs?v=3';
 
-export function createShowroomColumns({room,camera,renderer,bridge,resume=()=>{}}) {
+export function createShowroomColumns({room,camera,renderer,bridge,resume=()=>{},onLocalRitual=()=>{}}) {
   const columns=[],ray=new THREE.Raycaster();
   const prepareDisplay=createDisplayPreparer({renderer,camera,scene:room});
   const marble=new THREE.MeshStandardMaterial({color:0xf4f2ed,roughness:.55,metalness:.02});
@@ -41,10 +41,11 @@ export function createShowroomColumns({room,camera,renderer,bridge,resume=()=>{}
     buttonCap.position.x=ritual ? .012 : .045;
   }
   function startRitual() {
-    if(network){void network.action({type:'ritual'}).catch(console.warn);return true;}
-    if(ritual || selecting || columns.some(column=>!column.card || !column.display))return false;
-    ritual={startedAt:performance.now(),cards:columns.map(column=>({column,
+    if(network?.online){void network.action({type:'ritual'}).catch(console.warn);return true;}
+    if(ritual || selecting || columns.some(column=>!column.card || !column.display || (network && !column.local)))return false;
+    ritual={local:true,kind:ritualRecipe(columns.map(column=>column.card)),startedAt:performance.now(),cards:columns.map(column=>({column,
       position:column.display.group.position.clone(),scale:column.display.group.scale.clone()}))};
+    onLocalRitual(ritual.kind,false);
     highlight.visible=shadow.visible=false;syncRitualButton();return true;
   }
   const highlight=new THREE.Box3Helper(new THREE.Box3(),0xffdd8c);highlight.visible=false;room.add(highlight);
@@ -77,14 +78,15 @@ export function createShowroomColumns({room,camera,renderer,bridge,resume=()=>{}
   function update(now,pointer,enabled) {
     if(ritual) {
       const pose=ritualPose((now-ritual.startedAt)/1000);
-      if(pose.done && network) {
+      if(pose.done && !ritual.local) {
         for(const column of columns)if(column.display)column.display.group.visible=false;
       } else if(pose.done) {
         const keys=ritual.cards.map(({column})=>column.card.key);
         for(const {column} of ritual.cards) {
-          room.remove(column.display.group);column.display.dispose();column.display=null;column.card=null;
+          room.remove(column.display.group);column.display.dispose();column.display=null;column.card=null;column.local=false;
         }
-        ritual=null;hand.returnToBinders(keys);
+        const {kind}=ritual;
+        ritual=null;hand.returnToBinders(keys);onLocalRitual(kind,true);
       } else for(const entry of ritual.cards) {
         const group=entry.column.display.group;
         group.position.copy(entry.position);group.position.y+=pose.rise;
@@ -126,18 +128,21 @@ export function createShowroomColumns({room,camera,renderer,bridge,resume=()=>{}
   function activate(column=hovered) {
     if(!column || selecting || ritual || !hand)return false;
     if(column.ritual)return startRitual();
-    if(column.card && network) {
+    if(column.card && !column.local) {
+      if(!network?.online)return false;
       void network.action({type:'grab',slot:columns.indexOf(column)}).catch(console.warn);return true;
     }
     if(column.card) {
-      hand.restore(column.card.key);room.remove(column.display.group);column.display.dispose();column.display=null;column.card=null;syncRitualButton();
+      hand.restore(column.card.key);room.remove(column.display.group);column.display.dispose();column.display=null;column.card=null;column.local=false;syncRitualButton();
       return true;
     }
     if(!hand.cards.length)return false;
     selecting=true;highlight.visible=shadow.visible=false;
     hand.choose(async card=>{
-      if(network){
-        await network.action({type:'place',slot:columns.indexOf(column),id:card.sharedId});
+      if(network?.online){
+        // A locally held card may still be receiving its room id after reconnect.
+        const id=hand.ensureShared ? await hand.ensureShared(card) : card.sharedId;
+        await network.action({type:'place',slot:columns.indexOf(column),id});
         return {rect:null,commit(){selecting=false;},cancel(){selecting=false;}};
       }
       const display=await bridge.createDisplayCard(card.index);
@@ -147,9 +152,18 @@ export function createShowroomColumns({room,camera,renderer,bridge,resume=()=>{}
         display.group.visible=false;
         const point=new THREE.Vector3(column.x,1.43,column.z).project(camera);
         const distance=camera.position.distanceTo(new THREE.Vector3(column.x,1.43,column.z));
-        const height=innerHeight/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distance);
-        return {rect:{left:(point.x*.5+.5)*innerWidth-height*.36,top:(.5-point.y*.5)*innerHeight-height/2,width:height*.72,height},
-          commit(){display.group.visible=true;column.card=card;column.display=display;column.baseScale=display.group.scale.clone();column.startedAt=performance.now();selecting=false;syncRitualButton();},
+        const view=renderer.domElement.getBoundingClientRect();
+        const height=view.height/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*distance);
+        return {rect:{left:view.left+(point.x*.5+.5)*view.width-height*.36,top:view.top+(.5-point.y*.5)*view.height-height/2,width:height*.72,height},
+          commit(){
+            if(network?.online || column.card)throw Error('The room changed. Please select the card again.');
+            // Accept the next authoritative snapshot even if its revision is
+            // unchanged. Local placements are held only by this visitor.
+            sharedRevision=-1;
+            display.group.visible=true;column.local=true;column.card=card;column.display=display;
+            column.baseScale=display.group.scale.clone();column.startedAt=performance.now();
+            selecting=false;syncRitualButton();
+          },
           cancel(){room.remove(display.group);display.dispose();selecting=false;}};
       } catch(error){room.remove(display.group);display.dispose();throw error;}
     },()=>{selecting=false;},resume);
@@ -161,7 +175,12 @@ export function createShowroomColumns({room,camera,renderer,bridge,resume=()=>{}
     ritual=state.ritual?{startedAt:performance.now()-(serverNow-state.ritual.startedAt),cards:[]}:null;
     try {await Promise.all(columns.map(async(column,index)=>{
       const card=state.cards[state.slots[index]]||null;
-      if(column.card?.id!==card?.id || (card && !column.display)){
+      // Offline cards have a local hand key, not a server slot id. Return
+      // them to the hand when the live room takes over, including empty slots.
+      const local=column.local;
+      if(local || column.card?.id!==card?.id || (card && !column.display)){
+        if(local && !column.card.sharedId)hand.restore(column.card.key);
+        column.local=false;
         if(column.display){room.remove(column.display.group);column.display.dispose();column.display=null;}
         column.card=card;
         if(card){

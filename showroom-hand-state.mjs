@@ -14,7 +14,17 @@ export function createShowroomHandState() {
     has(origin, stableId) { return [...cards.values()].some(card=>showroomBinderKey(card.origin)===showroomBinderKey(origin)&&card.stableId===stableId); },
     add(origin, card) {
       if (!showroomBinderKey(origin) || !card?.stableId) throw new Error('Missing card source');
-      const key = card.sharedId || keyFor(origin, card.stableId);
+      // An offline borrow may be acknowledged by a snapshot before its reply.
+      // Retain the same key for the selected card and any drag in progress.
+      const localKey = keyFor(origin, card.stableId);
+      if (card.sharedId) {
+        const existing = cards.get(localKey);
+        if (existing && (!existing.sharedId || existing.sharedId === card.sharedId)) {
+          existing.sharedId = card.sharedId;
+          return existing;
+        }
+      }
+      const key = card.sharedId || localKey;
       if (!cards.has(key)) cards.set(key, { ...card, key, origin: { ...origin } });
       return cards.get(key);
     },

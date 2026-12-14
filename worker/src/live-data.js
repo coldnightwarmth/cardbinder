@@ -61,18 +61,20 @@ const PONCHO_COLLECTION_QUERY = `
   }
 `;
 
-export async function readLiveCardStatuses(env) {
-  let collections = await readStoredCardStatuses(env);
+export async function readLiveCardStatuses(env, collectionId = null) {
+  const selected = LIVE_STATUS_COLLECTION_IDS.includes(collectionId) ? collectionId : null;
+  const requested = selected ? [selected] : LIVE_STATUS_COLLECTION_IDS;
+  let collections = await readStoredCardStatuses(env, selected);
   const now = Date.now();
   const fresh = new Set(collections.filter(item => now - item.refreshedAt < LIVE_STATUS_REFRESH_MS)
     .map(item => item.collectionId));
-  const stale = LIVE_STATUS_COLLECTION_IDS.filter(id => !fresh.has(id));
+  const stale = requested.filter(id => !fresh.has(id));
   if (stale.length) {
     // A failing upstream must not force a new DAS scan of unrelated collections
     // on every page load, or prevent the last successful snapshots being served.
     try {
       await refreshLiveCardStatuses(env, stale);
-      collections = await readStoredCardStatuses(env);
+      collections = await readStoredCardStatuses(env, selected);
     } catch (error) {
       if (!collections.length) throw error;
     }
@@ -192,7 +194,7 @@ export function summarizeSupportedWalletCards(holdings) {
   };
 }
 
-function supportedWalletCardIndexes(holdings) {
+export function supportedWalletCardIndexes(holdings) {
   const cardIndexes = new Set();
   for (const mint of Array.isArray(holdings?.mints) ? holdings.mints : []) {
     const cardIndex = SUPPORTED_CARD_BY_MINT.get(String(mint || "").trim());
@@ -216,12 +218,14 @@ function buildFlatIndex(values) {
   return index;
 }
 
-async function readStoredCardStatuses(env) {
-  const result = await env.DB.prepare(
+async function readStoredCardStatuses(env, collectionId) {
+  const query = env.DB.prepare(
     `SELECT collection_id, snapshot_json, refreshed_at
      FROM live_card_status_snapshots
+     ${collectionId ? "WHERE collection_id = ?" : ""}
      ORDER BY collection_id`,
-  ).all();
+  );
+  const result = await (collectionId ? query.bind(collectionId) : query).all();
   const collections = [];
   for (const row of result?.results || []) {
     try {

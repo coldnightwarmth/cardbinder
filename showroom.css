@@ -289,3 +289,46 @@ body.showroom { background:#151718; }
 @media (prefers-reduced-motion: reduce) { #showroomHeldLoader i { animation-name:showroom-held-loader-fade; } }
 @keyframes showroom-held-loader-fade { 0%,60%,100% { opacity:.3; } 30% { opacity:1; } }
 @media (max-width:640px) { #showroomHeldLoader { gap:14px; } #showroomHeldLoader i { width:34px; height:34px; } }
+
+.showroom-case-open :is(#showroomCrosshair,#showroomTouchJoystick,#showroomEnter,#showroomHand,#showroomHint) {
+  visibility:hidden;
+}
+/* The card viewer and binder share #table. Keep the binder out of the
+   case for its entire lifetime, including the gallery's discrete exit fade. */
+body.showroom-case-open #galleryPanel {
+  display:none;
+  transition:none;
+}
+.showroom-case-open #showroomCanvas {
+  transition:filter 530ms cubic-bezier(.2,.82,.2,1);
+}
+.showroom-case-inspecting #showroomCanvas { filter:brightness(.32) blur(5px); }
+.showroom-case-flight:not(.showroom-case-inspecting) #showroomCanvas { transition-duration:260ms; }
+.showroom-case-open #cardCanvas { transform-origin:0 0; will-change:transform; }
+.case-slot-outline {
+  position:fixed; z-index:20; pointer-events:none; box-sizing:border-box; transform:translate(-50%,-50%);
+  border:1px solid rgba(255,255,255,.85); border-radius:5.2% / 3.7%;
+}
+.showroom-case-open .card-rig { transition:none; }
+.showroom-case-flight #table, .showroom-case-flight #table *, .showroom-case-flight #showroomCaseControls button { pointer-events:none; }
+.showroom-case-open :is(.button-row,.card-filename) { opacity:0; transition:opacity 190ms ease; }
+.showroom-case-inspecting :is(.button-row,.card-filename) { opacity:1; transition-delay:370ms; }
+.showroom-case-inspecting #showroomCaseControls { opacity:0; transition-delay:0ms; }
+@media (prefers-reduced-motion:reduce) {
+  .showroom-case-open :is(#showroomCanvas,#showroomCaseControls,.button-row,.card-filename) { transition:none; }
+}
+#showroomCaseControls {
+  position:fixed; inset:0; z-index:20; pointer-events:none;
+  transition:opacity 170ms ease 350ms;
+  --case-status-bottom:max(17px,env(safe-area-inset-bottom));
+}
+#showroomCaseControls .binder-page-controls { bottom:calc(var(--case-status-bottom) + 22px); }
+#showroomCaseControls .binder-page-status { bottom:var(--case-status-bottom); text-shadow:0 1px 4px #000; }
+#showroomCaseControls button { pointer-events:auto; }
+#showroomCaseControls button[hidden] { display:none; }
+#showroomHandStatus.is-error {
+  position:fixed; left:50%; top:10%; transform:translateX(-50%); z-index:1001;
+  width:max-content; max-width:84vw; height:auto; clip-path:none;
+  background:#15191fef; color:white; border-radius:22px; padding:10px 16px;
+  font:13px/1.4 system-ui,sans-serif; pointer-events:none;
+}

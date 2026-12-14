@@ -51,6 +51,15 @@ export function createCardPreviewLoader({
   }
   async function urlFor(source, { width = CARD_PREVIEW_WIDTH } = {}) {
     if (!(width > 0 && width <= CARD_PREVIEW_WIDTH)) return source;
+    // Only the catalog's exact Clear CDN keys are mirrored. Full-size
+    // inspection and arbitrary remote URLs bypass the display cache.
+    if (typeof source === 'string' && source.startsWith('https://cdn.lil.org/nft/clear_cards/cards/clean_dark/')) {
+      try {
+        const {default: clearPreview} = await import('./assets/view-previews/clear.mjs?v=1');
+        const preview = clearPreview(source);
+        return preview && !coolingDown(unavailable, preview) ? preview : source;
+      } catch { return source; }
+    }
     const ref = reference(source);
     if (!ref) return source;
     if (coolingDown(manifestFailures, ref.manifest)) return source;

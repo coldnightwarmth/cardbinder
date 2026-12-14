@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import * as THREE from '../../vendor/three.module.js';
 const source=(await readFile(new URL('../../showroom-columns.js',import.meta.url),'utf8'))
   .replace("'./showroom-resin.mjs?v=5'",`'${new URL('../../showroom-resin.mjs',import.meta.url).href}'`)
-  .replace("'./showroom-ritual.mjs?v=2'",`'${new URL('../../showroom-ritual.mjs',import.meta.url).href}'`)
+  .replace("'./showroom-ritual.mjs?v=3'",`'${new URL('../../showroom-ritual.mjs',import.meta.url).href}'`)
   .replace("'./showroom-display-preparation.mjs'",`'${new URL('../../showroom-display-preparation.mjs',import.meta.url).href}'`)
   .replace("from 'three'",`from '${new URL('../../vendor/three.module.js',import.meta.url).href}'`);
 const {createShowroomColumns}=await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
@@ -95,4 +95,35 @@ test('shared pedestal reveals only after warmup, keeps resin lighting and cancel
  await columns.syncShared({revision:3,cards:{},slots:[null,null,null],ritual:null},2100);
  finishCompile();await replacement;
  assert.equal(displays[1].disposed,1);assert.equal(displays[1].group.parent,null);assert.equal(columns.columns[1].display,null);
+});
+
+test('a disconnected room lets any local card be placed, picked back up and used in a ritual',async()=>{
+ const room=new THREE.Scene(),camera=new THREE.PerspectiveCamera(65,1,.05,600);
+ camera.position.set(0,1.6,-8);
+ const network={online:false,action(){assert.fail('offline moves cannot require a room action');}};
+ const bridge={async createDisplayCard(){return {group:new THREE.Group(),update(){},dispose(){}};}};
+ const renderer={domElement:{getBoundingClientRect:()=>({left:0,top:0,width:1200,height:800})}};
+ const columns=createShowroomColumns({room,camera,renderer,bridge});
+ columns.setNetwork(network);
+ const cards=['clear:card-44','cloudcastle:group-test','cardnft2:card-1'].map((stableId,index)=>({stableId,index,key:'local-'+index}));
+ let place,restored,returned;
+ columns.setHand({cards,choose(fn){place=fn;},restore(key){restored=key;},returnToBinders(keys){returned=keys;}});
+ const add=async i=>{
+  assert.equal(columns.activate(columns.columns[i]),true);
+  const destination=await place(cards[i]);
+  destination.commit();
+  assert.equal(columns.columns[i].card,cards[i]);
+  assert.equal(columns.columns[i].display.group.visible,true);
+ };
+  await add(0);columns.activate(columns.columns[0]);assert.equal(restored,cards[0].key);
+  for(const i of [0,1,2])await add(i);
+  assert.equal(columns.activate({ritual:true}),true);
+  columns.update(performance.now()+6500,new THREE.Vector2(),false);
+  assert.deepEqual(returned,cards.map(card=>card.key));
+  assert.equal(columns.ritualActive,false);
+  await add(1);
+  network.online=true;
+  await columns.syncShared({revision:0,slots:[],cards:{}},Date.now());
+  assert.equal(restored,cards[1].key);
+  assert.ok(columns.columns.every(c=>!c.card&&!c.display));
 });

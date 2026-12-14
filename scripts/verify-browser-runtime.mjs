@@ -28,7 +28,7 @@ async function stat(filename) {
     return { size: Number(execFileSync("git", ["cat-file", "-s", `HEAD:${relative}`], { cwd: ROOT, encoding: "utf8" })) };
   }
 }
-const APP_VERSION = "cardnft-532";
+const APP_VERSION = "cardnft-540";
 const STYLE_VERSION = "cardnft-171";
 const THREE_VERSION = "three-r165-min-1";
 
@@ -585,8 +585,14 @@ assert(
   "app does not lazy-load packed browser traits",
 );
 assert(
-  app.includes('./showroom.js?v=showroom-controls-49'),
+  app.includes('./showroom.js?v=showroom-controls-57'),
   "showroom runtime cache key is stale",
+);
+const showroomStyles = await readFile(path.join(ROOT, "showroom.css"), "utf8");
+const caseGallery = showroomStyles.match(/body\.showroom-case-open #galleryPanel\s*\{([^}]*)\}/)?.[1];
+assert(
+  /display:\s*none/.test(caseGallery) && /transition:\s*none/.test(caseGallery),
+  "the previous binder can fade through the case during card pickup",
 );
 assert(
   app.includes("function isShowroomIndividualCardBackgroundTap(")
@@ -595,7 +601,7 @@ assert(
   "showroom individual-card background taps do not put the binder down",
 );
 assert(
-  app.includes('./showroom-hand.js?v=10'),
+  app.includes('./showroom-hand.js?v=12'),
   "showroom hand controls cache key is stale",
 );
 assert(
@@ -1080,7 +1086,8 @@ assert(
     && app.includes("allowTurn: urgent,")
     && !app.includes("allowTurn: urgent && !forApply")
     && app.includes("binderTextureActiveTasks")
-    && app.includes("await preloadCollectionBackTextures(ACTIVE_COLLECTION_ID)")
+    && !app.includes("await preloadCollectionBackTextures(ACTIVE_COLLECTION_ID)")
+    && app.includes("hasUnloadedBinderPositions(getBinderPriorityTexturePositions())")
     && app.includes("function preloadAllConfiguredBackTextures()")
     && app.includes("function getCachedBackTexture(card = null)")
     && app.includes("function warmCachedBinderBackTextures()")
@@ -1101,11 +1108,11 @@ assert(
     && app.includes("BINDER_TABLE_SURFACE_REPEAT_Y")
     && app.includes("texture.minFilter = THREE.LinearMipmapLinearFilter")
     && app.includes("texture.anisotropy = Math.min(")
-    && app.includes("function ensureBinderTableSurfaceTextures()")
+    && app.includes("function ensureBinderTableSurfaceTextures(isLight")
     && app.includes("function loadBinderTableSurfaceTexture(url)")
     && app.includes("function updateBinderTableSurfaceTheme(")
-    && app.includes('binderTableSurfaceTextures.set("dark", darkTexture)')
-    && app.includes('binderTableSurfaceTextures.set("light", lightTexture)')
+    && app.includes("binderTableSurfaceTextures.set(key, texture)")
+    && app.includes("isLight ? BINDER_TABLE_SURFACE_LIGHT_TEXTURE_URL : BINDER_TABLE_SURFACE_TEXTURE_URL")
     && app.includes("updateBinderTableSurfaceTheme(isLight)")
     && app.includes("table-white-mesh.glb?v=table-model-1")
     && app.includes("table-display/squishy.glb?v=table-display-1")
@@ -1276,12 +1283,12 @@ assert(
 await verifyPage({
   pagePath: "index.html",
   prefix: "./",
-  dataFile: "cardnft2-data.js?v=cardnft2-3",
+  dataFile: "cardnft2-data.js?v=cardnft2-4",
 });
 await verifyPage({
   pagePath: "cardnft1/index.html",
   prefix: "../",
-  dataFile: "cardnft-data.js?v=cardnft1-1",
+  dataFile: "cardnft-data.js?v=cardnft1-2",
 });
 await verifyPage({
   pagePath: "poncho/index.html",
@@ -1318,6 +1325,7 @@ async function verifyPage({ pagePath, prefix, dataFile }) {
   assert(importMapIndex >= 0 && preloadIndex > importMapIndex, `${pagePath} preloads precede its import map`);
   for (const value of [
     `${prefix}styles.css?v=${STYLE_VERSION}`,
+    "/button-motion.css?v=2",
     `${prefix}app.js?v=${APP_VERSION}`,
     `${prefix}wallet-auth.js?v=wallet-auth-8`,
     `${prefix}swag-pack-stickers.js?v=swag-pack-transparent-1`,

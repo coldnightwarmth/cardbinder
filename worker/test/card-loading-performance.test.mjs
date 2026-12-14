@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 import * as THREE from "../../vendor/three.module.min.js";
+import { createCasePreloader, casePreloadJobs } from "../../showroom-case-preload.mjs";
 import { createShowroomCache } from "../../showroom-cache.mjs";
 import { createSharedResourceBundleCache } from "../../showroom-resource-cache.mjs";
 
@@ -85,6 +86,7 @@ test("gallery batches yield during node creation and resume without dropping or 
       document, performance: { now: () => elapsed }, GALLERY_RENDER_TIME_BUDGET_MS: 4,
       CARDS: Array.from({ length: 20 }, (_, index) => ({ title: `Card ${index}` })),
       cardAssetUrl: card => `${card.title}.webp`,
+      getAppViewportWidth: () => 1200, window: { devicePixelRatio: 2 }, isAnimatedCard: () => false,
       els: { galleryGrid: { insertBefore: fragment => appended.push(...fragment.nodes) } },
     });
     vm.runInContext(section("function appendGalleryCardRange(", "function beginGalleryIncrementalRender("), context);
@@ -95,6 +97,53 @@ test("gallery batches yield during node creation and resume without dropping or 
     assert.deepEqual(appended.map(card => Number(card.dataset.cardIndex)), indexes);
     assert.deepEqual(appended.map(card => card.children[0].children[0].loading), indexes.map(index => index < 3 ? "eager" : "lazy"));
   }
+});
+
+test("grid previews preserve animation and pixel density and recover from missing thumbnails", async () => {
+  const context = vm.createContext({
+    cardAssetUrl: () => "original.webp", cardPreviewUrl: async () => "preview.webp",
+    getAppViewportWidth: () => 1200, window: { devicePixelRatio: 1 },
+    isAnimatedCard: card => card.animated,
+  });
+  vm.runInContext(section("function setGalleryImageSource(", "function beginGalleryIncrementalRender("), context);
+  const image = { isConnected: true, removeAttribute(name) { delete this[name]; } };
+  context.setGalleryImageSource(image, { width: 700 });
+  await Promise.resolve();
+  assert.equal(image.src, "preview.webp");
+  assert.equal(image.srcset, "preview.webp 260w, original.webp 700w");
+  image.onerror();
+  assert.equal(image.src, "original.webp");
+  assert.equal(image.srcset, undefined);
+  for (const [animated, density] of [[true, 1], [false, 2]]) {
+    const original = { isConnected: true };
+    context.window.devicePixelRatio = density;
+    context.setGalleryImageSource(original, { animated });
+    assert.equal(original.src, "original.webp");
+  }
+});
+
+test("binder warms one adjacent spread and drops stale page turns while images load", async () => {
+  const work = deferred(), calls = [];
+  const context = vm.createContext({
+    binderTurn: 0, binderTargetTurn: 0, binderPageCount: 20, binderVisibleIndexes: Array(360),
+    BINDER_PAGE_SLOTS: 18, BINDER_SIDE_SLOTS: 9, clamp: (v, min, max) => Math.min(max, Math.max(min, v)),
+    isBinderFocused: () => false, isBinderFocusView: () => false, getBinderTargetClosedSide: () => null,
+    binderSpreadPreparationToken: 1, binderBuildToken: 2, binderDrag: null, traitSearchOpen: false,
+    galleryOpen: true, isBinderMode: true, areBinderPositionsLoaded: () => false,
+    preloadBinderTexturesForPositions: () => work.promise,
+    applyPreloadedBinderTexturesForPositions: () => calls.push("upload"),
+  });
+  vm.runInContext(section("function getBinderPreloadPositions(", "function isBinderPositionVisible(")
+    + section("function getBinderSpreadPositionsForTurn(", "async function preloadBinderTexturesForPositions(")
+    + section("function waitForColdBinderTurn(", "function turnBinderSinglePage("), context);
+  assert.deepEqual([...context.getBinderPreloadPositions()], Array.from({ length: 27 }, (_, i) => i));
+  assert.equal(context.waitForColdBinderTurn(1, () => calls.push("stale")), true);
+  context.binderSpreadPreparationToken++;
+  assert.equal(context.waitForColdBinderTurn(1, () => calls.push("turn")), true);
+  assert.deepEqual(calls, []);
+  work.resolve([]);
+  await work.promise;
+  assert.deepEqual(calls, ["upload", "turn"]);
 });
 
 test("gallery hover stops requesting frames at its target, resumes on movement, and resets on exit", () => {
@@ -247,7 +296,8 @@ async function createArtworkBridgeHarness({ artworkEnabled = true, compositionGa
     return texture;
   };
   const context = vm.createContext({
-    createShowroomCache, createSharedResourceBundleCache, THREE, URL,
+    createShowroomCache, createSharedResourceBundleCache, createCasePreloader, casePreloadJobs,
+    MEMORY_CONSTRAINED_DEVICE: false, THREE, URL,
     CARD_RADIUS: .15, CARD_WIDTH: 5,
     createRoundedCoreGeometry: () => new THREE.BoxGeometry(1,1,.01),
     createRoundedPlaneGeometry: () => new THREE.PlaneGeometry(),
@@ -280,7 +330,7 @@ async function createArtworkBridgeHarness({ artworkEnabled = true, compositionGa
   });
   // Use the real cache; only replace the module import in this isolated VM.
   vm.runInContext(section("async function createShowroomBridge(", "async function createShowroomInsideTexture(")
-    .replace(/  const \[\{ createShowroomCache \}, \{ createSharedResourceBundleCache \}\] = await Promise.all\(\[[\s\S]*?\]\);/, "")
+    .replace(/  const \[\{ createShowroomCache \}, \{ createSharedResourceBundleCache \}, \{ createCasePreloader, casePreloadJobs \}\] = await Promise.all\(\[[\s\S]*?\]\);/, "")
     .replaceAll('import.meta.url', JSON.stringify(new URL('../../app.js',import.meta.url).href)), context);
   return { bridge: await context.createShowroomBridge(), context, composed, disposed, catalogs };
 }
@@ -377,7 +427,32 @@ test("the initial showroom uses directory artwork without requesting full wallet
   };
   assert.equal(await bridge.floorFront({ cover: { artworkEnabled: false } }, true), null);
   await bridge.floorFront({ cover: { address: "lettering", artworkEnabled: true } }, true);
-  await bridge.floorFront({ walletAddress: "custom", hasCustomArtwork: true }, false);
+  const custom = { walletAddress: "custom", hasCustomArtwork: true };
+  bridge.warmFloorCovers([custom, { walletAddress: "plain" }]);
+  await bridge.floorFront(custom, false);
   assert.deepEqual(requests, ["custom"]);
   assert.deepEqual(textures, [["lettering", "front", 1024], ["custom", "front", 160]]);
+});
+
+test("early preview hints match the first page and skip restored or deep-linked views", async () => {
+  const { CARD_NFTS } = await import("../../cardnft-data.js");
+  const { CARD_NFT_2S } = await import("../../cardnft2-data.js");
+  const hints = readFileSync(new URL("../../opening-spread.mjs", import.meta.url), "utf8");
+  for (const [id, pathname, cards] of [["cardnft2", "/", CARD_NFT_2S], ["cardnft1", "/cardnft1/", CARD_NFTS]]) {
+    const sources = [];
+    const context = vm.createContext({
+      document: { documentElement: { dataset: { collectionId: id } } },
+      location: { pathname }, sessionStorage: { getItem: () => null },
+      cardPreviewUrl: async path => { sources.push(path); return path; },
+    });
+    vm.runInContext(hints.slice(hints.indexOf("function preloadOpeningSpread")), context);
+    assert.deepEqual(sources, cards.slice(0, 9).map(card => card.file));
+    sources.length = 0;
+    context.location.search = "?page=32";
+    context.preloadOpeningSpread();
+    context.location.search = "";
+    context.sessionStorage.getItem = key => key.includes("sessionView") ? "{}" : null;
+    context.preloadOpeningSpread();
+    assert.deepEqual(sources, []);
+  }
 });

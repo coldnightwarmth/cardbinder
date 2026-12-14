@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { createBinderHardware, createSleeveSurfaces } from "./binder-surfaces.mjs?v=6";
 import { getMiNoteCardRecord } from "./minote-collection.mjs";
-import { loadCardPreviewImage } from "./card-preview-loader.mjs?v=3";
+import { cardPreviewUrl, loadCardPreviewImage } from "./card-preview-loader.mjs?v=4";
 import { SUPPORTED_WALLET_CATALOG_VERSION } from "./supported-wallet-catalog.mjs?v=2";
 import { COLLECTION_CARD_COUNTS } from "./collection-card-counts.mjs?v=2";
 import { BROWSER_TRAIT_CATALOG } from "./browser-traits-catalog.js?v=browser-traits-14";
@@ -34,8 +34,8 @@ import { SWAG_PACK_TRANSPARENT_STICKER_FILES } from "./swag-pack-stickers.js?v=s
 const COLLECTION_DATA_SPECS = {
   minote: { module: "./minote-data.js?v=minote-1", exportName: "MINOTE_CARDS" },
   godsofdestiny: { module: "./godsofdestiny-data.js?v=godsofdestiny-cropped-3", exportName: "GODSOFDESTINY_CARDS" },
-  cardnft1: { module: "./cardnft-data.js?v=cardnft1-1", exportName: "CARD_NFTS" },
-  cardnft2: { module: "./cardnft2-data.js?v=cardnft2-3", exportName: "CARD_NFT_2S" },
+  cardnft1: { module: "./cardnft-data.js?v=cardnft1-2", exportName: "CARD_NFTS" },
+  cardnft2: { module: "./cardnft2-data.js?v=cardnft2-4", exportName: "CARD_NFT_2S" },
   poncho: { module: "./poncho-data.js?v=poncho-4", exportName: "PONCHO_CARDS" },
   limited: { module: "./limited-data.js?v=community-9", exportName: "LIMITED_CARDS" },
   cloudcastle: { module: "./cloudcastle-data.js?v=community-3", exportName: "CLOUDCASTLE_CARDS" },
@@ -391,6 +391,9 @@ let ACTIVE_COLLECTION_INDEXES = [];
 const CARD_NFT_MINT_TO_INDEX = new Map();
 const CARD_NUMBER_TO_INDEX = new Map();
 const CARD_STABLE_ID_TO_INDEX = new Map();
+const LIVE_CARD_COLLECTIONS = ["cardnft2", "poncho", "clear", "minote"];
+let liveDataStarted = false;
+let lastLiveCardScope = "";
 let liveCardStatusSnapshot = null;
 let liveCardStatusRefreshPromise = null;
 let liveCardStatusLastFetchedAt = 0;
@@ -440,6 +443,10 @@ function registerCollectionCards(collectionId, cards) {
   });
   collection.cardsLoaded = true;
   applyLiveCardStatusCollection(collectionId);
+  if (liveDataStarted && LIVE_CARD_COLLECTIONS.includes(collectionId)) {
+    // A table swap or wallet lookup can add a collection during a request.
+    queueMicrotask(() => refreshLiveCardStatuses().catch(console.warn));
+  }
   return collection.cards;
 }
 
@@ -713,6 +720,7 @@ const GALLERY_TRAIT_COLLECTION_QUERY_PARAM = "trait-collection";
 let showroomHand = null;
 const showroomDisplayGroups = new Set();
 let showroomBinderEntry = null;
+let showroomCaseCards = null;
 let showroomPickupActive = false;
 let WALLET_ROUTE_ADDRESS = getWalletAddressFromPathname(window.location.pathname);
 const localShowroom = IS_SHOWROOM && window.location.hostname === "localhost"
@@ -990,7 +998,6 @@ const BINDER_SHUFFLE_PRELOAD_CONCURRENCY = 6;
 const BINDER_ANIMATED_PRELOAD_PAGE_RADIUS = 1;
 const BINDER_PAGE_WINDOW_RADIUS = MEMORY_CONSTRAINED_DEVICE ? 2 : 4;
 const BINDER_PAGE_WINDOW_RECENTER_THRESHOLD = MEMORY_CONSTRAINED_DEVICE ? 1 : 3;
-const BINDER_PRELOAD_PAGE_RADIUS = MEMORY_CONSTRAINED_DEVICE ? 1 : 2;
 const BINDER_INITIAL_PRELOAD_IDLE_DELAY_MS = 180;
 const BINDER_TEXTURE_FRAME_WIDTH = MEMORY_CONSTRAINED_DEVICE ? 180 : 260;
 const BINDER_CARD_LOAD_FADE_MS = 280;
@@ -1056,7 +1063,7 @@ const INDIVIDUAL_BINDER_SPREAD_PREWARM_FALLBACK_DELAY_MS = 180;
 const INDIVIDUAL_BINDER_SPREAD_PREWARM_CONCURRENCY = MEMORY_CONSTRAINED_DEVICE ? 1 : 2;
 const FOCUSED_BINDER_CARD_PREWARM_DELAY_MS = 0;
 const FOCUSED_BINDER_FULLY_VISIBLE_EDGE_TOLERANCE_PX = 2;
-const GALLERY_PRIORITY_ROWS = 4;
+const GALLERY_PRIORITY_ROWS = 3;
 const GALLERY_INITIAL_RENDER_MIN = 36;
 const GALLERY_RENDER_BATCH_SIZE = 72;
 const GALLERY_RENDER_TIME_BUDGET_MS = 4;
@@ -1335,6 +1342,7 @@ let traitSearchRenderToken = 0;
 let traitSearchRenderFrame = 0;
 let traitSearchQueryFrame = 0;
 let traitSearchRenderObserver = null;
+let traitThumbnailObserver = null;
 const traitSearchRenderStates = new Map();
 let traitSortPickerOpen = false;
 let traitSortPickerOpenedAt = 0;
@@ -1343,6 +1351,7 @@ let galleryUrlNavigationToken = 0;
 let activeGalleryTiltCard = null;
 let galleryTiltFrame = 0;
 let galleryRenderToken = 0;
+let gridCardRequest = 0;
 let galleryRenderIdleCallback = 0;
 let galleryRenderTimer = 0;
 let galleryRenderObserver = null;
@@ -1458,6 +1467,9 @@ let cardPlaceholderTexture;
 let cardSurfaceNoiseTexture;
 let individualCardModelLoaderModulesPromise = null;
 const individualCardModelSourcePromises = new Map();
+// Compressed originals for the current tray. Avoid decoding every resin mesh
+// into tens of megabytes of vertex buffers on a phone.
+const caseModelFiles = new Map();
 const individualCardModelSourcesPendingDisposal = new Set();
 const MAX_INDIVIDUAL_CARD_MODEL_SOURCES = MEMORY_CONSTRAINED_DEVICE ? 1 : 3;
 const backTexturePromises = new Map();
@@ -1677,7 +1689,9 @@ let binderTableGroup;
 let binderTableMaterials = [];
 let binderTableSurfaceMaterial = null;
 let binderTableShadows = null;
-let binderTableSurfaceTexturesPromise = null;
+const binderTableSurfaceLoads = new Map();
+let binderTableEntryToken = 0;
+let themeRequestToken = 0;
 const binderTableSurfaceTextures = new Map();
 let binderTableDisplayModelRoot = null;
 let binderTableDisplayModelPromise = null;
@@ -1839,6 +1853,13 @@ async function init() {
   }
   installWalletBinderDirectoryArrivalBridge();
   const initialGalleryUrlState = readGalleryUrlState();
+  if (!WALLET_ROUTE_ADDRESS && !restoredSessionViewState && !initialGalleryUrlState.hasParameters
+    && !restoredEvilBinderTableSwap && isBinderMode) {
+    // Start the first spread before creating the scene or requesting live data.
+    for (const card of INITIAL_COLLECTION_CARDS.slice(0, BINDER_SIDE_SLOTS)) {
+      getBinderTexture(card).catch(() => {}); // The regular queue owns retries.
+    }
+  }
   await Promise.all([
     prepareRestoredLazyData(restoredSessionViewState),
     prepareGalleryUrlState(initialGalleryUrlState),
@@ -1856,7 +1877,8 @@ async function init() {
   initEvents();
   initializeEvilBinderHistoryState();
   initializeLiveDataRefresh();
-  await preloadCollectionBackTextures(ACTIVE_COLLECTION_ID);
+  // The initial binder starts with fronts. Hidden reverse sides are warmed
+  // after visible textures, and individual inspection awaits its own back.
   const startsInGallery = Boolean(WALLET_ROUTE_ADDRESS)
     || initialGalleryUrlApplied
     || !restoredSessionViewState
@@ -1864,6 +1886,11 @@ async function init() {
   setCard(getRestoredSessionCardIndex(restoredSessionViewState), {
     deferAssets: startsInGallery,
   });
+  if (!WALLET_ROUTE_ADDRESS && !initialGalleryUrlApplied && (restoredEvilBinderTableSwap
+    || (restoredSessionViewState?.galleryOpen && isBinderMode && restoredSessionViewState.binderTableView))) {
+    initBinderScene();
+    await prepareTableEntry();
+  }
   if (WALLET_ROUTE_ADDRESS) {
     primeWalletBinderRoute(WALLET_ROUTE_ADDRESS);
     setGalleryOpen(true);
@@ -1891,8 +1918,8 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-49"),
-    import("./showroom-hand.js?v=10"),
+    import("./showroom.js?v=showroom-controls-57"),
+    import("./showroom-hand.js?v=12"),
     createShowroomBridge(),
   ]);
   const room = await initShowroom(bridge);
@@ -1901,7 +1928,10 @@ async function initShowroomExperience() {
       index: currentIndex, stableId: CARDS[currentIndex].stableId,
       title: CARDS[currentIndex].title, image: cardStillAssetUrl(CARDS[currentIndex]),
     } : null,
-    binder: () => showroomBinderEntry?.favorites
+    inCase: () => Boolean(showroomCaseCards),
+    binder: () => showroomCaseCards
+      ? { walletAddress: showroomCaseCards.find(card => card.index === currentIndex)?.walletAddress }
+      : showroomBinderEntry?.favorites
       ? { collectionId: CARDS[currentIndex]?.collection } : showroomBinderEntry,
     unavailable: () => isShowroomCardHeld(currentIndex),
     transitioning: () => cardSwapAnimating || cardShuffleSpinAnimating || binderCardViewTransitionActive,
@@ -1924,6 +1954,7 @@ async function initShowroomExperience() {
       room.endHandView();
     },
     slotsChanged: () => {
+      room.refreshCaseHand();
       if (!showroomBinderEntry) return;
       updateBinderPageTransforms();
       requestBinderRenderOnce();
@@ -1934,8 +1965,9 @@ async function initShowroomExperience() {
 
 // Showroom prefetching is deliberately detached from active wallet/render state.
 async function createShowroomBridge() {
-  const [{ createShowroomCache }, { createSharedResourceBundleCache }] = await Promise.all([
+  const [{ createShowroomCache }, { createSharedResourceBundleCache }, { createCasePreloader, casePreloadJobs }] = await Promise.all([
     import("./showroom-cache.mjs"), import("./showroom-resource-cache.mjs?v=2"),
+    import("./showroom-case-preload.mjs?v=1"),
   ]);
   const acquireHandTextures = createSharedResourceBundleCache(async url => {
     const image = await loadCardPreviewImage(
@@ -1956,6 +1988,9 @@ async function createShowroomBridge() {
     WALLET_PUBLIC_API_BASE_URL, address, { credentials: "omit" },
   ));
   const getHoldings = createShowroomCache(address => fetchLiveWalletHoldingsPayload(address, WALLET_PUBLIC_API_BASE_URL));
+  const getFloorCover = createShowroomCache(async address =>
+    (await getPublicWalletBinderCover(WALLET_PUBLIC_API_BASE_URL, address)).cover,
+    { capacity: 64 });
   const getCoverArtwork = createShowroomCache(async address => {
     const profile = await getProfile(address);
     const settings = normalizeBinderCoverSettings(profile.cover);
@@ -2004,12 +2039,271 @@ async function createShowroomBridge() {
     const ordered = orderWalletCardIndexes([...indexes], profile.cardOrder);
     return { profile, holdings, result: { indexes: ordered, matchedMints } };
   });
+  // An older directory, or a newly saved wallet awaiting its first server
+  // snapshot, can use the same holdings and profile requests as a pickup.
+  const walletOfferCache = new Map();
+  async function walletOffersForEntry(entry) {
+    if (Array.isArray(entry.caseCardIds)) return entry.caseCardIds;
+    const { walletAddress, holdingsCheckedAt, updatedAt, tradeCardCount } = entry;
+    const version = [updatedAt, holdingsCheckedAt, tradeCardCount, entry.supportedCardCount].join("/");
+    const storage = getBrowserStorage("sessionStorage");
+    const key = "cardnft:case:v1:" + walletAddress;
+    let cached = walletOfferCache.get(walletAddress);
+    if (!cached) {
+      try { cached = JSON.parse(readStorageValue(storage, key)); } catch { /* Recheck below. */ }
+    }
+    if (cached?.version === version && Array.isArray(cached.ids) && Date.now() < cached.expires) {
+      walletOfferCache.set(walletAddress, cached);
+      return cached.ids;
+    }
+    const [{ walletOffers }, holdings, prepared] = await Promise.all([
+      import("./showroom-case-inventory.mjs?v=1"),
+      getHoldings(walletAddress),
+      tradeCardCount ? getPrepared(walletAddress) : null,
+    ]);
+    const cards = prepared?.result.indexes.map(i => CARDS[i].stableId) || [];
+    const ids = walletOffers({cards, listedMints:holdings.mints}, prepared?.profile.tradeCardIds || [], TENSOR_LISTED_CARD_MINTS);
+    // Only cache public display IDs, never a wallet's full holdings or cover.
+    const result = {version, ids, expires:Date.now() + 15 * 60_000};
+    walletOfferCache.set(walletAddress, result);
+    writeStorageValue(storage, key, JSON.stringify(result));
+    return ids;
+  }
   const warmCards = createShowroomCache(async address => {
     const { result } = await getPrepared(address);
     // Just the opening spread; the existing bounded texture cache handles later pages.
     await Promise.allSettled(result.indexes.slice(0, BINDER_SIDE_SLOTS).map(index => getBinderTexture(CARDS[index])));
   });
+  const caseIdle = () => new Promise(resolve => {
+    if (window.requestIdleCallback) window.requestIdleCallback(resolve, { timeout: 160 });
+    else setTimeout(resolve, 32);
+  });
+  const uploadedCaseTextures = new WeakMap();
+  const warmCaseTextures = ({ frontTexture, backTexture, effectTextures }) => {
+    if (!cardRenderer || cardContextLost) return;
+    for (const texture of [frontTexture, backTexture, effectTextures?.foil, effectTextures?.mask]) {
+      if (!texture || uploadedCaseTextures.get(texture) === texture.version) continue;
+      warmTextureForImmediateDisplay(texture);
+      uploadedCaseTextures.set(texture, texture.version);
+    }
+  };
+  const casePreload = createCasePreloader({
+    idle: caseIdle,
+    concurrency: MEMORY_CONSTRAINED_DEVICE ? 1 : 2,
+    async prepare({card, effects}) {
+      const [frontTexture, backTexture, effectTextures] = await Promise.all([
+        getCardTexture(card, { fetchPriority: "low" }),
+        getBackTexture(card),
+        effects && preloadCardEffectTextures(card),
+      ]);
+      return {frontTexture, backTexture, effectTextures};
+    },
+    warm: warmCaseTextures,
+  });
+  let caseWarmToken = 0;
+  let caseShadersReady = false;
+  let caseReturnMotion = null;
+  async function warmCaseTray(items) {
+    const token = ++caseWarmToken;
+    const cards = items.map(item => CARDS[item.index]).filter(Boolean);
+    if (!cards.length) return;
+    const saveData = navigator.connection?.saveData;
+    const models = cards.filter(card => card.model);
+    if (!saveData) {
+      // Fetch the two small compressed files while the lid moves. The user's
+      // selection can join an in-flight fetch without waiting for a queue.
+      for (const card of models.slice(0, 2)) {
+        const url = new URL(card.model, import.meta.url).href;
+        if (individualCardModelSourcePromises.has(url) || caseModelFiles.has(url)) continue;
+        const file = fetch(url, {priority:"low"}).then(response => {
+          if (!response.ok) throw Error("Case model unavailable");
+          return response.arrayBuffer();
+        });
+        caseModelFiles.set(url, file);
+        file.catch(() => { if (caseModelFiles.get(url) === file) caseModelFiles.delete(url); });
+      }
+      casePreload.start(casePreloadJobs(cards, estimateFullCardTextureBytes,
+        NFT_TEXTURE_CACHE_BUDGET_BYTES * .8, MEMORY_CONSTRAINED_DEVICE ? 2 : 5,
+        card => getCardEffectProfile(card).needsEffectTextures));
+    }
+    await caseIdle();
+    if (token !== caseWarmToken) return;
+    ensureCardRenderer();
+    if (!caseShadersReady) {
+      await cardRenderer.compileAsync(cardScene, cardCamera);
+      caseShadersReady = true;
+    }
+    if (saveData || !models.length) return;
+    await caseIdle();
+    if (token !== caseWarmToken) return;
+    await prepareIndividualCardModelRenderingProfile(models[0]);
+    if (token === caseWarmToken && !MEMORY_CONSTRAINED_DEVICE && !cardGroup.userData.individualCardModelRoot) {
+      await prewarmIndividualCardModelAssets(models[0]);
+    }
+  }
   return {
+    walletOffersForEntry,
+    prewarmCaseTray(items) { warmCaseTray(items).catch(() => {}); },
+    stopCasePreload(leaving = false) {
+      caseWarmToken++;
+      casePreload.stop();
+      if (leaving) caseModelFiles.clear();
+    },
+    async loadCaseCard(descriptor) {
+      const card = await this.resolveSharedCard(descriptor);
+      const path = CARDS[card.index].model;
+      if (path) {
+        // Keep the viewer mesh and materials pristine. The case uses its
+        // own materials and lighter geometry for the two most detailed sculpts.
+        const number = path.match(/\/clear_cards\/cards\/(44|127)\.glb$/)?.[1];
+        const original = new URL(path, import.meta.url).href;
+        let url = number ? new URL(`./assets/models/showroom-optimized/clear-${number}.glb`, import.meta.url).href : original;
+        try {
+          const source = await loadIndividualCardModelSource(url).catch(error => {
+            if (url === original) throw error;
+            url = original;
+            return loadIndividualCardModelSource(url);
+          });
+          const group = new THREE.Group();
+          const root = createIndividualCardModelInstance(source, url);
+          group.userData.individualCardModelRoot = root;
+          group.add(root);
+          showroomDisplayGroups.add(group);
+          return { card, model: { group, dispose() {
+            showroomDisplayGroups.delete(group);
+            disposeCardSwapGroup(group);
+            flushIndividualCardModelSourceDisposals();
+          } } };
+        } catch (error) { console.warn("Using case artwork while model is unavailable", error); }
+      }
+      const image = await loadCardPreviewImage(card.image, loadTextureImage, { width: 256 });
+      return { card, image };
+    },
+    prewarmCaseCard({index}) {
+      const card = CARDS[index];
+      if (!card || navigator.connection?.saveData) return;
+      const token = caseWarmToken;
+      ensureCardRenderer();
+      if (card.model) prewarmIndividualCardModelAssets(card).catch(() => {});
+      if (estimateFullCardTextureBytes(card) > NFT_TEXTURE_CACHE_BUDGET_BYTES) return;
+      prepareIndividualCardFor3D(card).then(prepared => {
+        if (token === caseWarmToken) warmCaseTextures(prepared);
+      }).catch(() => {});
+    },
+    async openCaseCard({ index }, cards) {
+      const card = CARDS[index];
+      ensureCardRenderer();
+      const [prepared] = await Promise.all([
+        prepareIndividualCardFor3D(card),
+        prewarmIndividualCardModelAssets(card).catch(() => false),
+      ]);
+      showroomCaseCards = cards;
+      resizeCardRenderer();
+      resetIndividualCardZoom();
+      currentCardOffsetX = targetCardOffsetX = 0;
+      currentRotationX = currentRotationY = cardShuffleSpinY = 0;
+      clearCardEffectPointer();
+      cardEffectPointerActive = 0;
+      cardGroup.rotation.set(0, 0, 0);
+      setCard(index, { ...prepared, deferNeighbors: true });
+      if (card.model) await cardGroup.userData.individualCardModelReadyPromise;
+      // Paint the full-quality live viewer once behind the tray. Reset the
+      // previous card's gloss before that first frame, even after a drag.
+      setGalleryOpen(false);
+      stopCardRenderLoop();
+      for (const mesh of [cardGradientMesh, cardBackGradientMesh, cardGlareMesh, cardBackGlareMesh]) {
+        updateCardGlossUniforms(mesh);
+      }
+      cardRenderer.render(cardScene, cardCamera);
+      await nextAnimationFrame();
+    },
+    caseCardIndex: () => currentIndex,
+    hurryCaseReturn() {
+      // Give the outgoing card a few frames to land without jumping even
+      // when the next pick comes in at the very start of the return.
+      const motion = caseReturnMotion;
+      if (!motion) return;
+      const { progress, duration } = motion.effect.getComputedTiming();
+      const remaining = progress >= .95 ? 32 : 80;
+      motion.updatePlaybackRate(Math.max(1, (duration - motion.currentTime) / remaining));
+    },
+    async moveCaseCard(slot, returning) {
+      cancelIndividualCardPrewarmQueue();
+      if (!slot || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        if (!returning) {
+          startCardRenderLoop();
+          preloadAdjacentIndividualTextures(currentIndex);
+        }
+        return;
+      }
+      const canvas = els.cardCanvas;
+      const rect = canvas.getBoundingClientRect();
+      cardCamera.updateMatrixWorld();
+      const modelSize = cardGroup.userData.individualCardModelRoot?.userData.displaySize;
+      const aspect = getCardAspectFitScale(CARDS[currentIndex]);
+      const center = cardGroup.position.clone().project(cardCamera);
+      const cx = (1 + center.x) * rect.width / 2;
+      const cy = (1 - center.y) * rect.height / 2;
+      const depth = cardCamera.position.z - cardGroup.position.z;
+      const pixels = cardGroup.scale.x * rect.height * cardCamera.projectionMatrix.elements[5] / (2 * depth);
+      const width = (modelSize?.x || CARD_WIDTH * aspect.x) * pixels;
+      const height = (modelSize?.y || CARD_HEIGHT * aspect.y) * pixels;
+      // Move the live WebGL layer. The compositor can carry the motion even
+      // when an individual resin frame takes longer than a display refresh.
+      const pose = (x, y, angle, sx, sy) => ({
+        transform: `translate3d(${x}px,${y}px,0) rotate(${angle}rad) scale(${sx},${sy}) translate3d(${-cx}px,${-cy}px,0)`,
+      });
+      const inTray = pose(slot.x - rect.left, slot.y - rect.top, slot.angle, slot.width / width, slot.height / height);
+      const inView = pose(cx, cy, 0, 1, 1);
+      const frames = returning ? [inView, inTray] : [inTray, inView];
+      binderCardViewTransitionActive = true;
+      if (returning) {
+        clearCardEffectPointer();
+        releaseIndividualCardHoverTilt();
+        targetRotationX = 0;
+        targetRotationY = Math.round(currentRotationY / (Math.PI * 2)) * Math.PI * 2;
+      }
+      // The compositor moves the actual WebGL canvas. A stationary model has
+      // identical pixels throughout the lift, even for million-triangle cards.
+      // Keep ticking animated prints and any rotation settling on the way back.
+      const settling = returning && (Math.abs(currentRotationX) + Math.abs(currentRotationY)
+        + Math.abs(individualCardHoverTiltX) + Math.abs(individualCardHoverTiltY)
+        + cardGlossActivity + cardEffectPointerActive > .001);
+      if (settling || getIndividualAnimatedTextureRecords().size) {
+        if (returning) setCardEffectViewTargetOpacity(0);
+        startCardRenderLoop();
+      } else {
+        stopCardRenderLoop();
+      }
+      try {
+        const motion = canvas.animate(frames, {
+          duration: returning ? 460 : BINDER_CARD_VIEW_TRANSITION_MS,
+          easing: returning ? "cubic-bezier(.22,.68,.27,1)" : "cubic-bezier(0.2, 0.82, 0.2, 1)",
+          fill: "both",
+        });
+        if (returning) caseReturnMotion = motion;
+        try { await motion.finished; }
+        finally {
+          if (returning) caseReturnMotion = null;
+          motion.cancel();
+        }
+      } finally {
+        binderCardViewTransitionActive = false;
+        if (!returning) {
+          cardLastFrameTime = 0;
+          startCardRenderLoop();
+          preloadAdjacentIndividualTextures(currentIndex);
+        }
+        showroomHand?.refresh();
+      }
+    },
+    caseCardMoving: () => cardSwapAnimating || cardShuffleSpinAnimating || showroomHand?.busy,
+    closeCaseCard() {
+      showroomCaseCards = null;
+      setCardEffectViewTargetOpacity(1, { immediate: true });
+      setGalleryOpen(true);
+      stopBinderRenderLoop();
+    },
     async createDrifellaSlabCard() {
       await ensureCollectionCards("limited");
       const index=COLLECTION_CONFIGS.limited.globalIndexes.find(index=>CARDS[index].stableId==="limited:group-36e830340c9bb833e5079f35");
@@ -2074,16 +2368,23 @@ async function createShowroomBridge() {
     },
     collections: COMMUNITY_COVER_COLLECTION_ORDER.map(collectionId => ({ collectionId, label: collectionId === "nolegs" ? "CARDS (no legs)" : collectionId === "jpegs" ? "jpegs.cool cards" : COLLECTION_CONFIGS[collectionId].label })),
     list: async cursor => {
-      const payload = await getPublicWalletBinders(WALLET_PUBLIC_API_BASE_URL, { limit: 60, cursor, version: "2" });
+      const payload = await getPublicWalletBinders(WALLET_PUBLIC_API_BASE_URL, { limit: 60, cursor, version: "3" });
       return { ...payload, binders: await getNonemptyWalletBinderDirectoryEntries(payload.binders || []) };
     },
     // Collection shells already requested their emblems when they were built.
     collectionCoversReady: () => Promise.allSettled([...binderFrontCoverEmblemTexturePromises.values()]),
     // The directory includes front text, stickers and dye. Only uploaded
     // images need another request. Leave the interior and holdings for pickup.
+    warmFloorCovers(entries) {
+      // Overlap network latency with room seating. Decode and upload remain
+      // limited by loadFloorFronts and part of the first-frame barrier.
+      for (const entry of entries.filter(item => item.hasCustomArtwork).slice(0, 6)) {
+        getFloorCover(entry.walletAddress).catch(() => {});
+      }
+    },
     async floorFront(entry, nearby) {
       const cover = entry.hasCustomArtwork
-        ? (await getPublicWalletBinderCover(WALLET_PUBLIC_API_BASE_URL, entry.walletAddress)).cover
+        ? await getFloorCover(entry.walletAddress)
         : entry.cover;
       const settings = normalizeBinderCoverSettings(cover);
       if (!getBinderCoverSurfaceTextureKey(settings, "front")) return null;
@@ -2450,7 +2751,8 @@ function getAppViewportHeight() {
   return appViewportHeight || window.visualViewport?.height || window.innerHeight || document.documentElement.clientHeight || 0;
 }
 
-function initCardScene() {
+function ensureCardRenderer() {
+  if (cardRenderer) return;
   cardRenderer = new THREE.WebGLRenderer({
     canvas: els.cardCanvas,
     antialias: true,
@@ -2463,7 +2765,12 @@ function initCardScene() {
   cardRenderer.transmissionResolutionScale = 1;
   cardRenderer.toneMapping = THREE.NoToneMapping;
   cardRenderer.toneMappingExposure = 1;
+  resizeCardRenderer();
+}
 
+// Scene objects also support layout and picking in gallery mode. Allocate the
+// separate antialiased drawing buffer only when preparing a single card.
+function initCardScene() {
   cardScene = new THREE.Scene();
   cardCamera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
   cardCamera.position.set(0, 0, targetCameraZ);
@@ -3022,6 +3329,11 @@ function initEvents() {
   els.binderNextPageButton.addEventListener("click", nextBinderPage);
   els.binderPageStatus.addEventListener("dblclick", startBinderPageStatusEdit);
   els.binderTableViewButton.addEventListener("click", toggleBinderTableView);
+  if (!IS_SHOWROOM) {
+    for (const event of ["pointerenter", "focus", "pointerdown"]) {
+      els.binderTableViewButton.addEventListener(event, prepareTableEntry);
+    }
+  }
   els.binderZoomOutButton.addEventListener("click", clearBinderFocus);
   els.binderOpenCardButton.addEventListener("click", () => {
     openFocusedBinderCard().catch(console.error);
@@ -3096,6 +3408,7 @@ function handleDocumentVisibilityChange() {
     startBinderRenderLoop();
     requestBinderMaintenance(0);
   } else if (!galleryOpen) {
+    ensureCardRenderer();
     if (individualCardAssetsDeferred) setCard(currentIndex);
     startCardRenderLoop();
   }
@@ -3541,6 +3854,7 @@ function setCard(index, options = {}) {
   const token = ++cardApplyToken;
   resetViewSwitchWheelDistances();
   const deferAssets = Boolean(options.deferAssets);
+  if (!deferAssets) ensureCardRenderer();
   individualCardAssetsDeferred = deferAssets;
   syncIndividualCardModel(card, cardGroup, token, { load: !deferAssets });
   applyLoadedIndividualCardEffect(card, options.effectTextures || null, {
@@ -3602,8 +3916,10 @@ function setCard(index, options = {}) {
         cardBackMesh.material.map = backTexture;
       }
     }).catch(console.error);
-    preloadAdjacentIndividualTextures(currentIndex);
-    scheduleIndividualBinderSpreadPrewarm(currentIndex);
+    if (!options.deferNeighbors) {
+      preloadAdjacentIndividualTextures(currentIndex);
+      scheduleIndividualBinderSpreadPrewarm(currentIndex);
+    }
   }
 
   targetRotationX = 0;
@@ -4248,8 +4564,11 @@ function syncIndividualCardModel(
   const requestToken = (group?.userData?.individualCardModelToken || 0) + 1;
   if (!group) return Promise.resolve(false);
   group.userData.individualCardModelToken = requestToken;
-  removeIndividualCardModel(group);
   const modelPath = String(card?.model || "").trim();
+  const modelUrl = modelPath && load ? new URL(modelPath, import.meta.url).href : "";
+  // A phone can keep only one full mesh. Do not evict the newly warmed
+  // source when detaching the previous card from the viewer.
+  removeIndividualCardModel(group, modelUrl);
   const hideProceduralWhileLoading = load
     && modelPath
     && getIndividualCardModelRenderingProfile(card) === INDIVIDUAL_CARD_CLEAR_RESIN_PROFILE;
@@ -4264,7 +4583,6 @@ function syncIndividualCardModel(
     group.userData.individualCardModelReadyPromise = unavailablePromise;
     return unavailablePromise;
   }
-  const modelUrl = new URL(modelPath, import.meta.url).href;
   els.cardCanvas.dataset.modelState = "loading";
 
   const readyPromise = Promise.all([
@@ -4295,8 +4613,10 @@ function syncIndividualCardModel(
         } else if (typeof cardRenderer.compile === "function") {
           cardRenderer.compile(cardScene, cardCamera);
         }
-        cardRenderer.render(cardScene, cardCamera);
-        await nextAnimationFrame();
+        if (!(showroomCaseCards && galleryOpen)) {
+          cardRenderer.render(cardScene, cardCamera);
+          await nextAnimationFrame();
+        }
       } catch {
         // The normal render loop remains a safe fallback if eager preparation fails.
       }
@@ -4359,7 +4679,13 @@ function loadIndividualCardModelSource(url) {
       dracoLoader.setWorkerLimit(1);
       const loader = new GLTFLoader();
       loader.setDRACOLoader(dracoLoader);
-      return loader.loadAsync(url).finally(() => dracoLoader.dispose());
+      const file = caseModelFiles.get(url);
+      // GLTFLoader slices out the compressed buffer views. Keep the small
+      // originals until we leave this tray so an evicted mesh can be revisited.
+      const loading = file
+        ? file.then(data => loader.parseAsync(data, new URL(".", url).href), () => loader.loadAsync(url))
+        : loader.loadAsync(url);
+      return loading.finally(() => dracoLoader.dispose());
     })
     .then((gltf) => {
       if (!gltf?.scene) throw new Error("The GLB does not contain a scene");
@@ -4465,6 +4791,7 @@ function createIndividualCardModelInstance(source, sourceUrl = "") {
 
   const root = new THREE.Group();
   root.name = "individual-card-model";
+  root.userData.displaySize = bounds.getSize(new THREE.Vector3());
   root.userData.individualCardModelSourceUrl = sourceUrl;
   root.add(model);
   return root;
@@ -4542,6 +4869,7 @@ function applyIndividualCardModelRenderingProfile(card) {
 }
 
 function resetIndividualCardModelRenderingProfile() {
+  if (!cardRenderer) return;
   applyIndividualCardModelRenderingProfile(null);
 }
 
@@ -4554,13 +4882,13 @@ function updateIndividualCardClearResinPointLight() {
   }
 }
 
-function removeIndividualCardModel(group) {
+function removeIndividualCardModel(group, protectedUrl = "") {
   const modelRoot = group?.userData?.individualCardModelRoot;
   if (!modelRoot) return;
   group.remove(modelRoot);
   disposeCardSwapGroup(modelRoot);
   group.userData.individualCardModelRoot = null;
-  trimIndividualCardModelSourceCache();
+  trimIndividualCardModelSourceCache(protectedUrl);
   flushIndividualCardModelSourceDisposals();
 }
 
@@ -4653,12 +4981,14 @@ function getPreparedCardTexture(card) {
 
 function preloadAdjacentIndividualTextures(index) {
   cancelIndividualCardPrewarmQueue();
+  if (showroomCaseCards && navigator.connection?.saveData) return;
   if (CARDS.length < 2) return;
   const sequence = getIndividualCardSequenceIndexes();
   const position = sequence.indexOf(index);
   if (position === -1 || sequence.length < 2) return;
 
-  const indexes = getNearbyIndividualCardPrewarmIndexes(sequence, position);
+  const indexes = getNearbyIndividualCardPrewarmIndexes(sequence, position)
+    .filter(i => !showroomCaseCards || estimateFullCardTextureBytes(CARDS[i]) <= 12 * MEBIBYTE);
   if (!indexes.length) return;
 
   const token = ++individualCardPrewarmToken;
@@ -4716,7 +5046,7 @@ function cancelIndividualCardPrewarmQueue() {
 
 function scheduleIndividualBinderSpreadPrewarm(cardIndex = currentIndex) {
   cancelIndividualBinderSpreadPrewarm();
-  if (galleryOpen || !Number.isInteger(cardIndex) || !CARDS[cardIndex]) return;
+  if (galleryOpen || showroomCaseCards || !Number.isInteger(cardIndex) || !CARDS[cardIndex]) return;
 
   const sequence = getVisibleIndexes();
   const position = sequence.indexOf(cardIndex);
@@ -4855,7 +5185,8 @@ function prewarmIndividualCardEffect(card, frontTexture, backTexture, effectText
   warmTextureForImmediateDisplay(effectTextures?.foil);
   warmTextureForImmediateDisplay(effectTextures?.mask);
 
-  if (!card || !cardRenderer || !cardScene || !cardCamera) return;
+  // Do not redraw the current resin sculpture to prepare its neighbours.
+  if (showroomCaseCards || !card || !cardRenderer || !cardScene || !cardCamera) return;
   const key = getIndividualCardEffectWarmKey(card, effectTextures);
   if (warmedIndividualCardEffectKeys.has(key)) return;
 
@@ -4922,6 +5253,10 @@ function getAdjacentIndividualCardIndex(direction) {
 }
 
 function isShowroomCardHeld(index) {
+  if (showroomCaseCards) {
+    const card = showroomCaseCards.find(item => item.index === index);
+    return Boolean(card && showroomHand?.has(card, card.stableId));
+  }
   return Boolean(IS_SHOWROOM && showroomBinderEntry && CARDS[index]
     && (showroomBinderEntry.favorites
       ? showroomHand?.hasCard(CARDS[index].stableId)
@@ -4930,6 +5265,7 @@ function isShowroomCardHeld(index) {
 
 function getIndividualCardSequenceIndexes() {
   if (showroomHand?.viewing) return showroomHand.cards.map(card => card.index);
+  if (showroomCaseCards) return showroomCaseCards.map(card => card.index).filter(index => !isShowroomCardHeld(index));
   if (IS_SHOWROOM && showroomBinderEntry) return getVisibleIndexes().filter(index => !isShowroomCardHeld(index));
   if (favoritesOnly || walletFilterCardIndexSet || activeTraitFilter) {
     const visibleIndexes = getVisibleIndexes();
@@ -7858,7 +8194,9 @@ function parseCardNameJumpValue(value) {
   const parsed = parseCardJumpNumber(value);
   if (!Number.isInteger(parsed)) return null;
   const collectionId = CARDS[currentIndex]?.collection || ACTIVE_COLLECTION_ID;
-  return CARD_NUMBER_TO_INDEX.get(`${collectionId}:${parsed}`) ?? null;
+  const index = CARD_NUMBER_TO_INDEX.get(`${collectionId}:${parsed}`) ?? null;
+  if (showroomCaseCards && !getIndividualCardSequenceIndexes().includes(index)) return null;
+  return index;
 }
 
 function getCardJumpDisplayNumber(index) {
@@ -7915,7 +8253,7 @@ function updateCardText() {
 function updateTraitExternalLinks() {
   const card = CARDS[currentIndex];
   const mint = String(
-    walletMatchedMintByCardIndex.get(currentIndex)
+    (showroomCaseCards ? card?.listedMint : walletMatchedMintByCardIndex.get(currentIndex))
     || card?.mint
     || "",
   ).trim();
@@ -11995,6 +12333,7 @@ function getWalletConnectErrorMessage(error) {
 }
 
 function initializeLiveDataRefresh() {
+  liveDataStarted = true;
   refreshLiveCardStatuses().catch((error) => {
     console.warn("Live card statuses could not be refreshed", error);
   });
@@ -12020,7 +12359,10 @@ function scheduleLiveCardStatusRefresh() {
 }
 
 async function refreshLiveCardStatuses(options = {}) {
-  const force = Boolean(options.force);
+  const loaded = LIVE_CARD_COLLECTIONS.filter(id => COLLECTION_CONFIGS[id].cardsLoaded);
+  const scope = IS_SHOWROOM || WALLET_ROUTE_ADDRESS || loaded.length > 1 ? "all" : loaded[0];
+  if (!scope) return false;
+  const force = Boolean(options.force) || lastLiveCardScope !== scope;
   if (
     !force
     && liveCardStatusLastFetchedAt
@@ -12028,10 +12370,15 @@ async function refreshLiveCardStatuses(options = {}) {
   ) {
     return false;
   }
-  if (liveCardStatusRefreshPromise) return liveCardStatusRefreshPromise;
+  if (liveCardStatusRefreshPromise) {
+    const changed = await liveCardStatusRefreshPromise;
+    if (scope !== lastLiveCardScope) return refreshLiveCardStatuses(options);
+    return changed;
+  }
 
   liveCardStatusRefreshPromise = (async () => {
-    const response = await fetchWithTimeout(`${WALLET_AUTH_API_BASE_URL}/card-statuses`, {
+    const query = scope === "all" ? "" : "?collection=" + encodeURIComponent(scope);
+    const response = await fetchWithTimeout(`${WALLET_AUTH_API_BASE_URL}/card-statuses${query}`, {
       headers: { accept: "application/json" },
       cache: "no-cache",
       timeoutMs: LIVE_DATA_REQUEST_TIMEOUT_MS,
@@ -12041,6 +12388,7 @@ async function refreshLiveCardStatuses(options = {}) {
     if (!snapshot?.collections || typeof snapshot.collections !== "object") {
       throw new Error("Live card status response is invalid");
     }
+    lastLiveCardScope = scope;
     liveCardStatusSnapshot = snapshot;
     liveCardStatusLastFetchedAt = Date.now();
     let changed = false;
@@ -13426,10 +13774,21 @@ function createTraitThumbnailImage(collectionId, category, value, className, sou
 
   const image = document.createElement("img");
   image.className = className;
-  image.src = new URL(path, import.meta.url).href;
   image.alt = "";
   image.loading = "lazy";
   image.decoding = "async";
+  const src = new URL(path, import.meta.url).href;
+  if (className === "trait-search-thumbnail" && typeof IntersectionObserver === "function") {
+    traitThumbnailObserver ||= new IntersectionObserver((entries, observer) => {
+      for (const {target, isIntersecting} of entries) {
+        if (!isIntersecting || !target.isConnected) continue;
+        observer.unobserve(target);
+        target.src = target.dataset.src;
+      }
+    }, { root: els.traitSearchPanel, rootMargin: "500px 0px" });
+    image.dataset.src = src;
+    traitThumbnailObserver.observe(image);
+  } else image.src = src;
   image.setAttribute("aria-hidden", "true");
   return image;
 }
@@ -13767,6 +14126,7 @@ function startTraitSearchRender() {
 }
 
 function cancelTraitSearchRender() {
+  traitThumbnailObserver?.disconnect();
   if (traitSearchRenderFrame) {
     cancelAnimationFrame(traitSearchRenderFrame);
     traitSearchRenderFrame = 0;
@@ -14216,7 +14576,7 @@ function appendGalleryCardRange(indexes, start, end, priorityImageCount, before 
       image.setAttribute("fetchpriority", "high");
     }
     image.alt = card.title;
-    image.src = cardAssetUrl(card);
+    setGalleryImageSource(image, card);
     const tiltSurface = document.createElement("span");
     tiltSurface.className = "gallery-card-tilt";
     tiltSurface.append(image);
@@ -14225,6 +14585,32 @@ function appendGalleryCardRange(indexes, start, end, priorityImageCount, before 
   }
   els.galleryGrid.insertBefore(fragment, before);
   return position;
+}
+
+function setGalleryImageSource(image, card) {
+  const source = cardAssetUrl(card);
+  // Never flatten animations or upscale a thumbnail on a high-density screen.
+  const width = getAppViewportWidth();
+  const tile = width <= 520 ? (width - 68) / 2
+    : width <= 720 ? (width - 82) / 3 : (Math.min(1180, width - 88) - 108) / 5;
+  if (isAnimatedCard(card) || tile * (window.devicePixelRatio || 1) > 260) {
+    image.src = source;
+    return;
+  }
+  cardPreviewUrl(source).then(url => {
+    if (!image.isConnected) return;
+    if (url !== source) {
+      // Keep the original available for a later resize or display change.
+      image.sizes = "(max-width: 520px) calc(50vw - 34px), (max-width: 720px) calc(33.334vw - 27px), min(215px, calc(20vw - 39px))";
+      image.srcset = url + " 260w, " + source + " " + (card.width || 700) + "w";
+      image.onerror = () => {
+        image.onerror = null;
+        image.removeAttribute("srcset");
+        image.src = source;
+      };
+    }
+    image.src = url;
+  }).catch(() => { if (image.isConnected) image.src = source; });
 }
 
 function beginGalleryIncrementalRender(state) {
@@ -14336,15 +14722,32 @@ function cancelGalleryRender() {
   els.galleryGrid?.removeAttribute("aria-busy");
 }
 
-function onGalleryGridClick(event) {
+async function onGalleryGridClick(event) {
   if (!galleryOpen || isBinderMode) return;
   const cardButton = getGalleryCardFromEventTarget(event.target);
   if (!cardButton) return;
 
   const index = Number.parseInt(cardButton.dataset.cardIndex || "", 10);
   if (!Number.isInteger(index) || !CARDS[index]) return;
-  setCard(index);
-  setGalleryOpen(false);
+  const request = ++gridCardRequest;
+  const generation = galleryRenderToken;
+  const current = () => request === gridCardRequest && generation === galleryRenderToken
+    && cardButton.isConnected && galleryOpen && !isBinderMode && !traitSearchOpen;
+  ensureCardRenderer();
+  cardButton.setAttribute("aria-busy", "true");
+  try {
+    const card = CARDS[index];
+    const [prepared] = await Promise.all([
+      prepareIndividualCardFor3D(card),
+      prewarmIndividualCardModelAssets(card).catch(() => false),
+    ]);
+    if (!current()) return;
+    setCard(index, prepared);
+    if (card.model) await cardGroup.userData.individualCardModelReadyPromise;
+    if (current()) setGalleryOpen(false);
+  } finally {
+    cardButton.removeAttribute("aria-busy");
+  }
 }
 
 function onGalleryGridTiltPointerMove(event) {
@@ -15253,27 +15656,21 @@ function updateBinderTableAccessoryVisibility(now = performance.now()) {
   return opacity > 0.001 && revealProgress < 1;
 }
 
-function ensureBinderTableSurfaceTextures() {
-  if (binderTableSurfaceTexturesPromise) return binderTableSurfaceTexturesPromise;
-  if (!binderTableSurfaceMaterial) return Promise.resolve(binderTableSurfaceTextures);
-
-  binderTableSurfaceTexturesPromise = Promise.all([
-    loadBinderTableSurfaceTexture(BINDER_TABLE_SURFACE_TEXTURE_URL),
-    loadBinderTableSurfaceTexture(BINDER_TABLE_SURFACE_LIGHT_TEXTURE_URL),
-  ])
-    .then(([darkTexture, lightTexture]) => {
-      binderTableSurfaceTextures.set("dark", darkTexture);
-      binderTableSurfaceTextures.set("light", lightTexture);
-      updateBinderTableSurfaceTheme();
-      return binderTableSurfaceTextures;
-    })
-    .catch((error) => {
-      binderTableSurfaceTexturesPromise = null;
-      console.warn("Unable to load the binder table surface textures", error);
-      return binderTableSurfaceTextures;
-    });
-
-  return binderTableSurfaceTexturesPromise;
+function ensureBinderTableSurfaceTextures(isLight = els.body.classList.contains("is-light")) {
+  const key = isLight ? "light" : "dark";
+  if (binderTableSurfaceLoads.has(key)) return binderTableSurfaceLoads.get(key);
+  const url = isLight ? BINDER_TABLE_SURFACE_LIGHT_TEXTURE_URL : BINDER_TABLE_SURFACE_TEXTURE_URL;
+  const promise = loadBinderTableSurfaceTexture(url).then(texture => {
+    binderTableSurfaceTextures.set(key, texture);
+    updateBinderTableSurfaceTheme();
+    return texture;
+  }).catch(error => {
+    binderTableSurfaceLoads.delete(key);
+    console.warn("Unable to load the binder table surface", error);
+    return null;
+  });
+  binderTableSurfaceLoads.set(key, promise);
+  return promise;
 }
 
 function loadBinderTableSurfaceTexture(url) {
@@ -16144,10 +16541,21 @@ function isBinderTableViewActive() {
     || Boolean(binderTableViewAnimation);
 }
 
+function prepareTableEntry() {
+  return Promise.allSettled([
+    ensureBinderTableSurfaceTextures(), ensureBinderTableDisplayModel(), ensureBinderTableAccessories(),
+  ]);
+}
+
 function toggleBinderTableView() {
   if (IS_SHOWROOM) { window.dispatchEvent(new Event("showroom-return")); return; }
   if (isBinderFocusView() || binderEvilTableSwapState) return;
-  setBinderTableView(binderTableViewTarget < 0.5);
+  if (binderTableViewTarget >= 0.5) return setBinderTableView(false);
+  const token = ++binderTableEntryToken;
+  prepareTableEntry().then(() => {
+    if (token === binderTableEntryToken && galleryOpen && isBinderMode && !traitSearchOpen
+      && !isBinderFocusView() && !binderEvilTableSwapState) setBinderTableView(true);
+  });
 }
 
 function setBinderTableView(active, {
@@ -16156,6 +16564,7 @@ function setBinderTableView(active, {
   durationMs = BINDER_TABLE_VIEW_DURATION_MS,
   easing = "in-out",
 } = {}) {
+  binderTableEntryToken++;
   const nextTarget = active ? 1 : 0;
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   binderTableViewTarget = nextTarget;
@@ -18085,6 +18494,7 @@ function createBinderBackCard(
   }
   card.renderOrder = 12;
   card.userData.binderBackCard = true;
+  card.userData.backReady = Boolean(getCachedBackTexture(sourceCard));
   card.userData.binderBackCardIndex = sourceCardIndex;
   card.userData.binderBackRevealPosition = revealPosition;
   card.userData.binderBackSourcePosition = sourcePosition;
@@ -18324,6 +18734,7 @@ function promoteBinderTextureTask(position, priority) {
 
 function pumpBinderTextureQueue() {
   if (!binderTextureQueue.length || document.hidden) return;
+  if (!showroomPickupActive && (!isBinderMode || traitSearchOpen || !galleryOpen)) return;
 
   const now = performance.now();
   const hasRunnableTask = binderTextureQueue.some((entry) => !shouldDeferBinderTextureEntry(entry, now));
@@ -18570,6 +18981,10 @@ function clearBinderTextureApplyQueue() {
 }
 
 function loadBinderBackTexture(token) {
+  if (hasUnloadedBinderPositions(getBinderPriorityTexturePositions())) {
+    requestBinderMaintenance();
+    return;
+  }
   const backCards = [];
   binderRoot.traverse((child) => {
     if (child.isMesh && child.userData.binderBackCard) {
@@ -18578,6 +18993,7 @@ function loadBinderBackTexture(token) {
   });
 
   for (const child of backCards) {
+    if (child.userData.backReady || child.userData.backPending) continue;
     const card = Number.isInteger(child.userData.binderBackCardIndex)
       ? CARDS[child.userData.binderBackCardIndex]
       : null;
@@ -18586,16 +19002,18 @@ function loadBinderBackTexture(token) {
       applyBinderBackTexture(child, cachedTexture);
       continue;
     }
+    child.userData.backPending = true;
     getBackTexture(card).then((texture) => {
       if (token !== binderBuildToken || !child.parent) return;
       applyBinderBackTexture(child, texture);
       requestBinderRenderOnce();
-    }).catch(console.error);
+    }).catch(console.error).finally(() => { child.userData.backPending = false; });
   }
 }
 
 function applyBinderBackTexture(mesh, texture) {
   if (!mesh?.material || !texture) return;
+  mesh.userData.backReady = true;
   prepareTextureForImmediateDisplay(texture);
   mesh.material.map = texture;
 }
@@ -18702,37 +19120,15 @@ function getBinderPageWindowIndexes(center = binderPageWindowCenter, radius = BI
 }
 
 function getBinderPreloadPositions() {
-  const positions = new Set(getVisibleBinderPositions());
-  const addPage = (pageIndex) => {
-    if (pageIndex < 0 || pageIndex >= binderPageCount) return;
-    const start = pageIndex * BINDER_PAGE_SLOTS;
-    const end = Math.min(start + BINDER_PAGE_SLOTS, binderVisibleIndexes.length);
-    for (let position = start; position < end; position += 1) positions.add(position);
-  };
-
-  const center = getDesiredBinderPageWindowCenter();
-  for (const pageIndex of getCenteredBinderPageOrder(center, BINDER_PRELOAD_PAGE_RADIUS)) {
-    addPage(pageIndex);
+  // Warm exactly what a turn can expose, including the back of the turning
+  // page. Do not download the far sides of every page in the model window.
+  const positions = getVisibleBinderPositions();
+  const turn = Math.round(binderTargetTurn);
+  for (const target of [turn + 1, turn - 1]) {
+    if (target < 0 || target > binderPageCount) continue;
+    for (const position of getBinderSpreadPositionsForTurn(target)) positions.add(position);
   }
-
-  if (isBinderFocused()) {
-    addPage(Math.floor(binderFocusPosition / BINDER_PAGE_SLOTS));
-  }
-
   return positions;
-}
-
-function getCenteredBinderPageOrder(center, radius) {
-  const pageCenter = clamp(Math.round(center), 0, Math.max(0, binderPageCount - 1));
-  const pageIndexes = [];
-  for (let distance = 0; distance <= radius; distance += 1) {
-    if (distance === 0) {
-      pageIndexes.push(pageCenter);
-    } else {
-      pageIndexes.push(pageCenter + distance, pageCenter - distance);
-    }
-  }
-  return pageIndexes;
 }
 
 function getBinderPositionPageDistance(position) {
@@ -19333,7 +19729,27 @@ function snapBinderNavigationState() {
   updateBinderDefaultCameraFrame();
 }
 
-function turnBinderSinglePage(direction) {
+// Keep the old spread visible on a cold turn. Warm the destination using the
+// same generation checks and upload path as a shuffle, without changing the
+// selected phone side until the texture work has finished.
+function waitForColdBinderTurn(turn, resume) {
+  if (turn === binderTargetTurn) return false;
+  const positions = getBinderSpreadPositionsForTurn(turn);
+  if (areBinderPositionsLoaded(positions)) return false;
+  const preparationToken = binderSpreadPreparationToken;
+  const build = binderBuildToken;
+  const start = binderTargetTurn;
+  preloadBinderTexturesForPositions(positions, { preparationToken }).then(textures => {
+    if (!textures || build !== binderBuildToken || preparationToken !== binderSpreadPreparationToken
+      || start !== binderTargetTurn || binderDrag || isBinderFocusView() || traitSearchOpen
+      || !galleryOpen || !isBinderMode || getBinderTargetClosedSide()) return;
+    applyPreloadedBinderTexturesForPositions(textures);
+    resume();
+  }).catch(console.error);
+  return true;
+}
+
+function turnBinderSinglePage(direction, prepared = false) {
   // Page 1 and the inside front cover share turn 0. Move across that
   // spread before allowing a second backward step to close the cover.
   if (!getBinderTargetClosedSide() && direction < 0
@@ -19350,9 +19766,10 @@ function turnBinderSinglePage(direction) {
 
   binderSpreadPreparationToken += 1;
   binderPreparingSpread = false;
+  const nextTurn = getBinderTurnForSinglePageSide(nextSide);
+  if (!prepared && waitForColdBinderTurn(nextTurn, () => turnBinderSinglePage(direction, true))) return;
   binderSinglePageSide = nextSide;
   binderSinglePageSideTouched = true;
-  const nextTurn = getBinderTurnForSinglePageSide(nextSide);
   if (nextTurn !== binderTargetTurn) binderBendDirection = Math.sign(nextTurn - binderTargetTurn) || binderBendDirection;
   binderTargetClosure = 0;
   binderTargetTurn = nextTurn;
@@ -19361,7 +19778,7 @@ function turnBinderSinglePage(direction) {
   updateBinderAnimation();
 }
 
-function turnBinderPage(direction) {
+function turnBinderPage(direction, prepared = false) {
   if (!galleryOpen || !isBinderMode || binderPageCount < 1) return;
 
   if (isBinderFocusView()) {
@@ -19379,6 +19796,7 @@ function turnBinderPage(direction) {
   binderPreparingSpread = false;
   const currentPage = Math.round(binderTargetTurn);
   const nextTurn = clamp(currentPage + direction, 0, binderPageCount);
+  if (!prepared && waitForColdBinderTurn(nextTurn, () => turnBinderPage(direction, true))) return;
   if (nextTurn !== binderTargetTurn) {
     binderSinglePageSideTouched = true;
     binderBendDirection = Math.sign(nextTurn - binderTargetTurn);
@@ -20188,6 +20606,7 @@ async function prewarmFocusedBinderSharpPositions(positions, focusPosition, toke
     // The full 3D preparation can include card backs and effect maps. Start it
     // now, but let the front image become sharp as soon as that single asset is
     // ready instead of holding the binder texture behind the extra work.
+    ensureCardRenderer();
     const focusedCard = CARDS[focusedEntry.cardIndex];
     prepareIndividualCardFor3D(focusedCard).catch(console.error);
     prewarmIndividualCardModelAssets(focusedCard).catch(console.error);
@@ -20708,6 +21127,10 @@ async function openFocusedBinderCard() {
 
 async function transitionIndividualCardToFocusedBinder() {
   if (showroomHand?.viewing) return showroomHand.close();
+  if (showroomCaseCards) {
+    window.dispatchEvent(new Event("showroom-return"));
+    return;
+  }
   if (binderCardViewTransitionActive || !Number.isInteger(currentIndex)) return;
 
   const cardIndex = currentIndex;
@@ -20994,6 +21417,7 @@ async function transitionFocusedBinderCardToIndividual(cardIndex, focusedMesh, {
       "binder-card-transition-show-card",
     );
     binderCardViewTransitionActive = false;
+    showroomHand?.refresh();
   }
 }
 
@@ -21464,7 +21888,7 @@ function isShowroomIndividualCardBackgroundTap(event) {
   if (
     !IS_SHOWROOM
     || galleryOpen
-    || isBinderMode
+    || (isBinderMode && !showroomCaseCards)
     || binderCardViewTransitionActive
     || showroomHand?.viewing
     || !Number.isInteger(currentIndex)
@@ -22134,7 +22558,7 @@ function handleBinderZoomInput(wheelDelta, event) {
     ) {
       binderWheelFocusLockUntil = now + VIEW_SWITCH_CONTINUOUS_STEP_DELAY_MS;
       resetViewSwitchWheelDistances();
-      setBinderTableView(true);
+      toggleBinderTableView();
     }
     return;
   }
@@ -23537,6 +23961,7 @@ function getBinderCardRenderedOpacity(mesh, pageOpacity, now = performance.now()
 }
 
 function isBinderBackSourceReady(mesh) {
+  if (mesh?.userData.backReady === false) return false;
   const sourcePosition = mesh?.userData?.binderBackSourcePosition;
   if (!Number.isInteger(sourcePosition) || sourcePosition < 0) return false;
   const sourceCard = binderCardMeshByPosition.get(sourcePosition);
@@ -23934,6 +24359,8 @@ function requestResize() {
 }
 
 function resizeCardRenderer() {
+  // The moving layer's CSS bounds are smaller than its actual drawing buffer.
+  if (!cardRenderer || (showroomCaseCards && binderCardViewTransitionActive)) return;
   const rect = els.cardCanvas.getBoundingClientRect();
   const width = Math.max(1, Math.floor(rect.width));
   const height = Math.max(1, Math.floor(rect.height));
@@ -24818,6 +25245,10 @@ function getCachedNftTexture(card, { fetchPriority = "auto" } = {}) {
   const key = textureAssetPath(card);
   if (nftTextureCache.has(key)) {
     const entry = nftTextureCache.get(key);
+    if (!entry.texture && fetchPriority === "high") {
+      const pending = textureImageLoads.get(new URL(key, import.meta.url).href);
+      if (pending && "fetchPriority" in pending.image) pending.image.fetchPriority = "high";
+    }
     nftTextureCache.delete(key);
     nftTextureCache.set(key, entry);
     return entry.promise;
@@ -24833,7 +25264,7 @@ function getCachedNftTexture(card, { fetchPriority = "auto" } = {}) {
       ? loadAnimatedTexture(card, { fetchPriority })
       : fetchPriority === "high"
         ? loadHighPriorityTexture(cardAssetUrl(card), { mipmaps: true })
-        : loadTexture(cardAssetUrl(card), { mipmaps: true })
+        : loadTexture(cardAssetUrl(card), { mipmaps: true, fetchPriority })
   ).then((texture) => {
     entry.texture = texture;
     entry.bytes = getDecodedTextureBytes(texture, entry.bytes);
@@ -25285,7 +25716,7 @@ async function loadHighPriorityTexture(url, options = {}) {
 }
 
 async function loadTexture(url, options = {}) {
-  const image = await loadTextureImage(url);
+  const image = await loadTextureImage(url, { fetchPriority: options.fetchPriority });
   return configureDisplayTexture(new THREE.Texture(image), options);
 }
 
@@ -26508,6 +26939,17 @@ function saveSessionViewState() {
 
 function applyTheme(isLight) {
   if (IS_SHOWROOM) isLight = false;
+  const token = ++themeRequestToken;
+  if ((isBinderTableViewActive() || binderTableSurfaceLoads.size) && !binderTableSurfaceTextures.has(isLight ? "light" : "dark")) {
+    ensureBinderTableSurfaceTextures(isLight).then(() => {
+      if (token === themeRequestToken) commitTheme(isLight);
+    });
+    return;
+  }
+  commitTheme(isLight);
+}
+
+function commitTheme(isLight) {
   els.themeToggle.checked = isLight;
   els.body.classList.toggle("is-light", isLight);
   if (activeIndividualCardModelRenderProfile === INDIVIDUAL_CARD_CLEAR_RESIN_PROFILE) {

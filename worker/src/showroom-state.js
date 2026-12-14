@@ -1,17 +1,9 @@
 // Authoritative room transitions. No wallet holdings are changed by this state.
-import {DRIFELLA_IDS,PIXEL_MOSAIC_IDS} from './showroom-ritual-catalog.js';
+import {ritualRecipe,WALL_ART_MS} from '../../showroom-ritual.mjs';
 import {normalizeAppearance} from '../../drifmaker-config.mjs';
 export const RITUAL_MS = 6350;
-export const WALL_ART_MS = 60*60*1000;
+export {ritualRecipe,WALL_ART_MS};
 export function freshRoom() { return {revision:0, cards:{}, slots:[null,null,null], ritual:null, seats:[],wallArt:null,lastRitualEffect:null}; }
-export function ritualRecipe(cards) {
-  if(cards.length!==3||cards.some(card=>!card?.stableId))return null;
-  const ids=cards.map(card=>card.stableId);
-  if(ids.every(id=>DRIFELLA_IDS.has(id)) || (DRIFELLA_IDS.has(ids[1]) && [ids[0],ids[2]].every(id=>/^cardnft[12]:/.test(id))))return 'drif-triptych';
-  if(ids.every(id=>id.startsWith('clear:')))return 'native';
-  if(ids.every(id=>PIXEL_MOSAIC_IDS.has(id)))return 'quarter';
-  return null;
-}
 export function expireWallArt(state,now) {
   if(!state.wallArt||state.wallArt.expiresAt>now)return false;
   state.wallArt=null;state.revision++;return true;
