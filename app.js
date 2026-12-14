@@ -1891,7 +1891,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-47"),
+    import("./showroom.js?v=showroom-controls-49"),
     import("./showroom-hand.js?v=10"),
     createShowroomBridge(),
   ]);
@@ -2077,6 +2077,18 @@ async function createShowroomBridge() {
       const payload = await getPublicWalletBinders(WALLET_PUBLIC_API_BASE_URL, { limit: 60, cursor, version: "2" });
       return { ...payload, binders: await getNonemptyWalletBinderDirectoryEntries(payload.binders || []) };
     },
+    // Collection shells already requested their emblems when they were built.
+    collectionCoversReady: () => Promise.allSettled([...binderFrontCoverEmblemTexturePromises.values()]),
+    // The directory includes front text, stickers and dye. Only uploaded
+    // images need another request. Leave the interior and holdings for pickup.
+    async floorFront(entry, nearby) {
+      const cover = entry.hasCustomArtwork
+        ? (await getPublicWalletBinderCover(WALLET_PUBLIC_API_BASE_URL, entry.walletAddress)).cover
+        : entry.cover;
+      const settings = normalizeBinderCoverSettings(cover);
+      if (!getBinderCoverSurfaceTextureKey(settings, "front")) return null;
+      return createBinderCoverSurfaceTexture(settings, "front", width, height, nearby ? 1024 : 160);
+    },
     placeholder: entry => entry.collectionId
       ? createShowroomBinderModel(null, (COLLECTION_CARD_COUNTS[entry.collectionId] || COLLECTION_CONFIGS[entry.collectionId].cards.length), entry.collectionId)
       : createShowroomBinderModel({ settings: normalizeBinderCoverSettings(entry.cover), front: null, back: null }, entry.supportedCardCount || entry.savedCardCount || 1),
@@ -2234,25 +2246,19 @@ async function createShowroomInsideTexture(settings, width, height) {
   return texture;
 }
 
-// Borrow the viewer's transparent canvas for the lift. Its normal parent
-// is hidden while walking. Page setup can continue behind the moving cover.
+// Keep the moving cover and the interactive book on the same canvas. Page
+// setup can continue behind the lift without clearing the foreground.
 function beginShowroomPickup() {
   initBinderScene();
   void ensureBinderEnvironment();
-  const canvas = els.binderCanvas;
-  const parent = canvas.parentNode, next = canvas.nextSibling;
   showroomPickupActive = true;
-  canvas.classList.add("showroom-flying");
-  canvas.style.opacity = "0";
-  document.body.append(canvas);
+  els.body.classList.add("showroom-flying");
   resizeBinderRenderer();
   return {
     renderer: binderRenderer, scene: binderScene, fov: BINDER_VIEW_FOV,
     finish() {
       showroomPickupActive = false;
-      parent.insertBefore(canvas, next);
-      canvas.classList.remove("showroom-flying");
-      canvas.style.removeProperty("opacity");
+      els.body.classList.remove("showroom-flying");
       if (showroomBinderEntry && galleryOpen && binderShellState) renderBinderFrame();
     },
   };

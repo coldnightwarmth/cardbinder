@@ -5,7 +5,7 @@ import {createChatInput} from './showroom-chat.js?v=5';
 import {createShowroomRitualEffects,ritualPixelRatio} from './showroom-ritual-effects.js?v=3';
 import { createExhibitBudget } from './showroom-exhibit-lod.js?v=3';
 import { createSceneIndex } from './showroom-scene-index.mjs';
-import { createShowroomPickupLayer, createPickupView } from './showroom-pickup-layer.mjs?v=2';
+import { createShowroomPickupLayer, createPickupView } from './showroom-pickup-layer.mjs?v=3';
 import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=50';
 import { createShowroomSky } from './showroom-sky.js?v=5';
 import * as THREE from 'three';
@@ -381,13 +381,12 @@ export async function initShowroom(bridge) {
     reflectionReady=false;sceneDirty=true;
   }
   // The showroom has only a dark theme; don't fetch/decode the unused light map.
-  // Start with the wood tint even if the texture is slow to arrive.
-  new THREE.TextureLoader().load('/assets/ui/table-wood-seamless.png', texture=>{
+  const woodReady=new THREE.TextureLoader().loadAsync('/assets/ui/table-wood-seamless.png').then(texture=>{
     texture.colorSpace=THREE.SRGBColorSpace;
     texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
     texture.repeat.set(1,2);
     wood.map=texture;wood.needsUpdate=true;sceneDirty=true;
-  });
+  }).catch(error=>console.warn('Using the table wood tint',error));
   let currentTheme;
   function theme() {
     const light=false;
@@ -415,7 +414,7 @@ export async function initShowroom(bridge) {
   // view after a step or landing, and the shove left over from clean hops.
   const body={ground:0,feet:0,fall:0,stepLag:0,leapt:false,kx:0,kz:0};
   const cancelPose=()=>{poseState.cancel();camera.userData.pose=poseState.value;};
-  let endZ=-8, active=null, hovered=null, busy=false, directoryLoading=false;
+  let endZ=-8, active=null, hovered=null, busy=true, directoryLoading=false;
   let columns=null, hoveredColumn=null, sharedRowsBuilt=0;
   const portal=createShowroomPortal({renderer,scene,camera,
     canWalkOutside:(x,z)=>canWalkAt(x,z,endZ,tables,body.feet)||(tableDepth(x,z,tables)<tableDepth(camera.position.x,camera.position.z,tables)&&canWalkAt(x,z,endZ,[],0)),
@@ -440,14 +439,17 @@ export async function initShowroom(bridge) {
     fallback=false;dragging=false;keys.clear();releaseTouchInputs();
     pointerControls.release();leave.hidden=false;hud.querySelector('#showroomEnter').hidden=false;chat.focus();
   }
-  const pickupLayer=createShowroomPickupLayer({scene,renderer,lights:[hemi,sun,fill]});
+  const roomLighting={scene,renderer,lights:[hemi,sun,fill]};
+  const pickupLayer=createShowroomPickupLayer(roomLighting);
   const renderWorld=()=>portal.render();
   let pickupView=null;
-  const renderShowroom=()=>{
+  const renderShowroom=(landing=false)=>{
     diagnostics?.begin();
     try {
-      if(pickupView && active?.group.visible && pickupView.render())renderWorld();
-      else pickupLayer.render(renderWorld,camera);
+      if(pickupView && !landing) {
+        renderWorld();
+        if(active?.group.visible)pickupView.render();
+      } else pickupLayer.render(renderWorld,camera);
     } finally {diagnostics?.end({inside:portal.inside});}
   };
   let fallback=false, dragging=false, dragged=false, touchMode=false, touchLook=null;
@@ -612,7 +614,9 @@ export async function initShowroom(bridge) {
         void scheduleModelWork(()=>{
           item.unloadQueued=false;
           if(item.removed || item.home.distanceToSquared(camera.position)<=36*36)return;
-          const placeholder=bridge.placeholder(item.entry);freezeModel(placeholder);
+          const placeholder=bridge.placeholder(item.entry);
+          if(item.preview)setFloorFront(placeholder,item.preview);
+          freezeModel(placeholder);
           item.group.remove(item.model);disposeModel(item.model);
           item.model=placeholder;item.group.add(placeholder);
           placeholder.traverse(o=>o.userData.binder=item);item.modelLoaded=false;sceneDirty=true;
@@ -705,8 +709,39 @@ export async function initShowroom(bridge) {
     const item={group,model,nameplate,entry,side,seatIndex:i,home:group.position.clone(),rotation:group.quaternion.clone()};binders.push(item);
     item.shadowIndex=contactShadows.add(group);
     group.traverse(o=>o.userData.binder=item);
-    if(entry.walletAddress===sunSlabWallet)void addSunSlab(item);
-    if(entry.walletAddress?.startsWith('7A5BtUh'))void addDrifellaSlab(item);
+    if(entry.walletAddress===sunSlabWallet)item.displayReady=addSunSlab(item);
+    if(entry.walletAddress?.startsWith('7A5BtUh'))item.displayReady=addDrifellaSlab(item);
+    return item;
+  }
+  function setFloorFront(model,texture) {
+    const face=model.getObjectByName('showroom-front-cover');
+    face.material.map=texture;
+    face.material.needsUpdate=true;
+    face.visible=true;
+  }
+  async function loadFloorFronts(items) {
+    // Limit concurrent artwork decodes. Distant books retain a small front
+    // when their full-resolution model is swapped out again.
+    let next=0;
+    async function load() {
+      while(next<items.length) {
+        const item=items[next++];
+        const nearby=item.home.distanceToSquared(camera.position)<24*24;
+        try {
+          const front=await bridge.floorFront(item.entry,nearby);
+          if(front) {
+            setFloorFront(item.model,front);
+            if(nearby)item.model.userData.ownedTextures=[front];
+            else item.preview=front;
+          }
+          item.modelLoaded=nearby;
+        } catch(error) {
+          item.retryAt=performance.now()+30000;
+          console.warn('Using the base cover for an unavailable image',error);
+        }
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(6,items.length)},load));
   }
   let prefetching=0;
   const warmed=new Map();
@@ -781,7 +816,7 @@ export async function initShowroom(bridge) {
   touchJoystick.addEventListener('lostpointercapture',event=>{
     if(event.pointerId===touchJoystickPointerId)resetTouchJoystick();
   });
-  async function refresh() {
+  async function refresh(initial=false) {
     if (directoryLoading || active) return;
     directoryLoading=true;
     try {
@@ -798,34 +833,43 @@ export async function initShowroom(bridge) {
       } while(cursor);
       // Reconcile only a complete successful snapshot. A failed page must not
       // remove valid binders, and an open binder must stay stable until returned.
-      // The first directory can arrive during a pickup. Apply it when the
-      // visitor returns instead of losing the snapshot until the next poll.
-      if(active || busy) await scheduleModelWork(()=>{});
+      if(!initial && (active || busy)) await scheduleModelWork(()=>{});
       for(let i=binders.length-1;i>=0;i--) {
         const item=binders[i];
         if(item.entry.collectionId || eligible.has(item.entry.walletAddress))continue;
         if(item.entry.walletAddress===sunSlabWallet && sunSlab){exhibitBudget.unregister(sunSlab.group);scene.remove(sunSlab.group);sunSlab.dispose();sunSlab=null;}
         if(item.entry.walletAddress?.startsWith('7A5BtUh') && drifellaSlab){exhibitBudget.unregister(drifellaSlab.group);scene.remove(drifellaSlab.group);drifellaSlab.dispose();drifellaSlab=null;}
         item.removed=true;scene.remove(item.group,item.nameplate);disposeModel(item.model);disposeModel(item.nameplate);
+        item.preview?.dispose();
         warmed.delete(item);addresses.delete(item.entry.walletAddress);contactShadows.show(item.shadowIndex,false);binders.splice(i,1);
       }
       await multiplayer.registerSeats([...eligible.keys()]);
       const sharedSeats=multiplayer.seats;
+      const initialItems=[];
       for(const entry of [...eligible.values()].sort((a,b)=>{
         const ai=sharedSeats.indexOf(a.walletAddress),bi=sharedSeats.indexOf(b.walletAddress);
         return (ai<0?Infinity:ai)-(bi<0?Infinity:bi)||a.walletAddress.localeCompare(b.walletAddress);
       })) {
         if(addresses.has(entry.walletAddress))continue;
-        await scheduleModelWork(()=>{addresses.add(entry.walletAddress);addBinder(entry);sceneDirty=true;});
+        if(initial) {
+          addresses.add(entry.walletAddress);
+          initialItems.push(addBinder(entry));
+        } else await scheduleModelWork(()=>{addresses.add(entry.walletAddress);addBinder(entry);sceneDirty=true;});
       }
-      updateNearbyModels();
+      if(initial)await Promise.all([loadFloorFronts(initialItems),...initialItems.map(item=>item.displayReady)]);
+      else updateNearbyModels();
       endZ=-Math.max(1,...binders.map(item=>seatFor(item.seatIndex).row+1))*5-3;
       sceneDirty=true;
       count.textContent=`${binders.length} public binders · An open collection`;
       status.textContent=touchMode
         ? touchExploreStatus()
         : binders.length?'WASD to walk · Mouse to look · Click an outlined binder':'No public binders yet. New binders will appear here automatically.';
-    } catch { count.textContent='Could not refresh binders'; status.textContent='Retrying shortly. You can still explore the room.'; }
+    } catch(error) {
+      // The first directory defines a whole side of the room. Use the
+      // loader's retry action instead of revealing an incomplete layout.
+      if(initial)throw error;
+      count.textContent='Could not refresh binders'; status.textContent='Retrying shortly. You can still explore the room.';
+    }
     finally { directoryLoading=false; }
   }
   const pointerControls=createShowroomPointerLock({element:canvas,document,
@@ -925,7 +969,7 @@ export async function initShowroom(bridge) {
     let viewer;
     try {
       viewer=bridge.beginPickup();
-      pickupView=createPickupView(THREE,item.model,camera,viewer);
+      pickupView=createPickupView(THREE,item.model,camera,viewer,roomLighting);
     } catch(error) {
       // Keep the normal foreground pass usable on a context allocation failure.
       viewer?.finish();
@@ -977,8 +1021,9 @@ export async function initShowroom(bridge) {
           item.group.updateMatrix();
           if(t<1) requestAnimationFrame(step);
           else {
-            // Paint the exact endpoint before handing off to the interactive canvas.
-            renderShowroom();
+            // On return, paint the book on the floor canvas before the
+            // viewer is hidden, including when a slow pickup was cancelled.
+            renderShowroom(returning);
             resolve();
           }
         } catch(error) { reject(error); }
@@ -995,6 +1040,7 @@ export async function initShowroom(bridge) {
     try {
       // Lift it straight away; the viewer loads behind the flight and the
       // binder simply waits in the hand until it can be opened.
+      renderShowroom();
       const target=bridge.pickupTarget();
       const flight=tween(item,false,pickupPosition(item,target));
       let loaded=false,putDown=false,release;
@@ -1325,6 +1371,12 @@ export async function initShowroom(bridge) {
       move(dt);
     } else {move.vx=move.vz=0;if(move.ease)move.ease.forward=move.ease.right=0;}
     if(!active&&!busy)stepBody(dt,fromX,fromZ,wasInside);else body.kx=body.kz=0;
+    // Reserve the shared wallet-table footprint even when a visitor's private
+    // directory fetch differs. Portal position and player coordinates agree.
+    const sharedRows=Math.ceil(multiplayer.seats.length/3);
+    for(let row=sharedRowsBuilt;row<sharedRows;row++)if(!tables.some(table=>table.x===-3&&table.z===-row*5))addTable(-1,row);
+    sharedRowsBuilt=sharedRows;
+    if(sharedRows)endZ=Math.min(endZ,-sharedRows*5-3);
     portal.place(tables);
     speech.update(now,camera,document.pointerLockElement===canvas || touchMode || dragging ? center : mousePoint,!active && !busy && !portal.inside);
     camera.userData.pose=poseState.update(dt);
@@ -1332,12 +1384,6 @@ export async function initShowroom(bridge) {
     ritualEffects.update(multiplayer.network.now());
     const escapeControls=!active && !busy && !fallback && document.pointerLockElement!==canvas && !leave.hidden;
     chat.update(escapeControls);if(!escapeControls)favoritesEmpty.hidden=true;favoritesButton.hidden=!favoritesReady || !escapeControls || columns.selecting;
-    // Reserve the shared wallet-table footprint even when a visitor's private
-    // directory fetch differs. Portal position and player coordinates agree.
-    const sharedRows=Math.ceil(multiplayer.seats.length/3);
-    for(let row=sharedRowsBuilt;row<sharedRows;row++)if(!tables.some(table=>table.x===-3&&table.z===-row*5))addTable(-1,row);
-    sharedRowsBuilt=sharedRows;
-    if(sharedRows)endZ=Math.min(endZ,-sharedRows*5-3);
     hoveredColumn=columns.update(now,document.pointerLockElement===canvas || touchMode?center:mousePoint,
       portal.inside && !active && !busy);
     const oldHovered=hovered;
@@ -1384,7 +1430,23 @@ export async function initShowroom(bridge) {
     requestAnimationFrame(frame);
   }
   function resize(){sceneDirty=true;renderer.setPixelRatio(showroomPixelRatio(resolution.ratio));renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
-  window.addEventListener('resize',resize);resize();requestAnimationFrame(frame);
+  window.addEventListener('resize',resize);resize();
+  // Build the fixed seats once and load the two rows and table displays in
+  // parallel. There is no need to repaint the room behind an opaque loader.
+  for(const entry of bridge.collections) addBinder(entry);
+  endZ=-Math.max(1,Math.ceil(bridge.collections.length/3))*5-3;
+  await Promise.all([
+    woodReady, bridge.collectionCoversReady(), refresh(true),
+    addClearDisplay(), addReflectionDisplay(), addValkyrieDisplay(), addPackDisplay(),
+  ]);
+  // The first normal frame includes shared seats, the doorway, shadows and
+  // reflections. Only then can initShowroom resolve and the loader fade.
+  const firstFrame=await new Promise(requestAnimationFrame);
+  previous=firstFrame;
+  busy=false;
+  frame(firstFrame);
+  requestAnimationFrame(()=>void portal.prepare().catch(error=>console.warn('Portal warm-up failed',error)));
+  setInterval(()=>{if(!document.hidden)void refresh();},60000);
   setInterval(()=>{warmNearby();if(!document.hidden)updateNearbyModels();},1000);
   // The first pickup used to create the binder's renderer and link its shaders
   // mid-flight. Do that once up front, while the floor is still settling in.
@@ -1393,24 +1455,6 @@ export async function initShowroom(bridge) {
     void bridge.prewarm?.(binders[0]?.model);
   };
   setTimeout(prewarmBinder,2500);
-  // Populate the fixed rows before the first paint. No frame, network
-  // request or second model build is needed between collection binders.
-  for(const entry of bridge.collections) addBinder(entry);
-  endZ=-Math.max(1,Math.ceil(bridge.collections.length/3))*5-3;
-  portal.place(tables);
-  renderShowroom();
-  sceneDirty=false;
-  void refresh();
-  setInterval(()=>{if(!document.hidden)void refresh();},60000);
-
-  // The room is interactive while the individual exhibits arrive.
-  requestAnimationFrame(()=>{
-    void portal.prepare().catch(error=>console.warn('Portal warm-up failed',error));
-    void addClearDisplay();
-    void addReflectionDisplay();
-    void addValkyrieDisplay();
-    void addPackDisplay();
-  });
   return { releaseBinderToHand, beginHandView, endHandView, setHand:hand=>{favoritesReady=true;columns.setHand(hand);multiplayer.setHand(hand);} };
 
   async function addClearDisplay() {
@@ -1419,24 +1463,20 @@ export async function initShowroom(bridge) {
       try {
         const {createShowroomDratini}=await import('./showroom-dratini.js?v=10');
         const display=await createShowroomDratini(renderer,scene.environment);
-        // A visitor may already be holding this book. Change its home pose
-        // only while the floor is free, as for other queued model updates.
-        await scheduleModelWork(()=>{
-          display.position.set(clearBinder.home.x+.35,.803+display.userData.tableHeightOffset,clearBinder.home.z+.57);
-          display.rotation.y=-Math.PI/2;
-          // Rotate the arrangement around its shared center, then save the binder's
-          // new resting pose so pickup and return animations still use world space.
-          const pivot=clearBinder.home.clone().add(display.position).multiplyScalar(.5);
-          const turn=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),THREE.MathUtils.degToRad(-12));
-          for(const object of [clearBinder.group,display]) {
-            object.position.sub(pivot).applyQuaternion(turn).add(pivot);
-            object.quaternion.premultiply(turn);object.updateMatrix();
-          }
-          clearBinder.home.copy(clearBinder.group.position);
-          clearBinder.rotation.copy(clearBinder.group.quaternion);
-          contactShadows.move(clearBinder.shadowIndex,clearBinder.group);
-          freezeModel(display);scene.add(display);exhibitBudget.register(display);sceneDirty=true;
-        });
+        display.position.set(clearBinder.home.x+.35,.803+display.userData.tableHeightOffset,clearBinder.home.z+.57);
+        display.rotation.y=-Math.PI/2;
+        // Rotate the arrangement around its shared center, then save the binder's
+        // new resting pose so pickup and return animations still use world space.
+        const pivot=clearBinder.home.clone().add(display.position).multiplyScalar(.5);
+        const turn=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),THREE.MathUtils.degToRad(-12));
+        for(const object of [clearBinder.group,display]) {
+          object.position.sub(pivot).applyQuaternion(turn).add(pivot);
+          object.quaternion.premultiply(turn);object.updateMatrix();
+        }
+        clearBinder.home.copy(clearBinder.group.position);
+        clearBinder.rotation.copy(clearBinder.group.quaternion);
+        contactShadows.move(clearBinder.shadowIndex,clearBinder.group);
+        freezeModel(display);scene.add(display);exhibitBudget.register(display);sceneDirty=true;
       } catch(error) { console.warn('Unable to load the Dratini table display',error); }
     }
   }

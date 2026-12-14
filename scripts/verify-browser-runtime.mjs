@@ -28,7 +28,7 @@ async function stat(filename) {
     return { size: Number(execFileSync("git", ["cat-file", "-s", `HEAD:${relative}`], { cwd: ROOT, encoding: "utf8" })) };
   }
 }
-const APP_VERSION = "cardnft-530";
+const APP_VERSION = "cardnft-532";
 const STYLE_VERSION = "cardnft-171";
 const THREE_VERSION = "three-r165-min-1";
 
@@ -585,7 +585,7 @@ assert(
   "app does not lazy-load packed browser traits",
 );
 assert(
-  app.includes('./showroom.js?v=showroom-controls-47'),
+  app.includes('./showroom.js?v=showroom-controls-49'),
   "showroom runtime cache key is stale",
 );
 assert(

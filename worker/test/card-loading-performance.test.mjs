@@ -362,3 +362,22 @@ test("wallet catalog loading trusts only complete matching catalogs and preserve
     await bridge.prefetch({walletAddress:'wallet'});assert.deepEqual(catalogs,expected);
   }
 });
+
+test("the initial showroom uses directory artwork without requesting full wallet profiles", async () => {
+  const { bridge, context } = await createArtworkBridgeHarness();
+  const requests = [], textures = [];
+  context.getPublicWalletBinder = async () => assert.fail("profile requested during layout");
+  context.getPublicWalletBinderCover = async (_, address) => {
+    requests.push(address);
+    return { cover: { address, artworkEnabled: true } };
+  };
+  context.createBinderCoverSurfaceTexture = async (settings, surface, width, height, resolution) => {
+    textures.push([settings.address, surface, resolution]);
+    return new THREE.Texture();
+  };
+  assert.equal(await bridge.floorFront({ cover: { artworkEnabled: false } }, true), null);
+  await bridge.floorFront({ cover: { address: "lettering", artworkEnabled: true } }, true);
+  await bridge.floorFront({ walletAddress: "custom", hasCustomArtwork: true }, false);
+  assert.deepEqual(requests, ["custom"]);
+  assert.deepEqual(textures, [["lettering", "front", 1024], ["custom", "front", 160]]);
+});

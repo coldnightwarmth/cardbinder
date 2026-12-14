@@ -41,7 +41,7 @@ test('frozen showroom descendants retain their local pose throughout pickup and 
   const camera = new THREE.PerspectiveCamera();
   camera.rotation.set(-.35, .8, 0);
   const frames = [];
-  let renders = 0;
+  const landings = [];
   const pickupLayer = createShowroomPickupLayer({ scene, renderer: {}, lights: [] });
   const context = vm.createContext({
     THREE, scene, camera, pickupLayer, sceneDirty: false,
@@ -49,7 +49,7 @@ test('frozen showroom descendants retain their local pose throughout pickup and 
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame: callback => frames.push(callback),
     pickupPosition: () => destination,
-    renderShowroom: () => { renders++; scene.updateMatrixWorld(); },
+    renderShowroom: landing => { landings.push(landing); scene.updateMatrixWorld(); },
   });
   vm.runInContext(implementation('  function freezeModel(', '  const uploadedTextures='), context);
   vm.runInContext(implementation('  function tween(', '  async function open('), context);
@@ -96,7 +96,7 @@ test('frozen showroom descendants retain their local pose throughout pickup and 
   assertVector(group.position, home, 'return endpoint');
   assert.ok(group.quaternion.angleTo(rotation) < 1e-7);
   assert.equal(cover.material.color.r, shade.restScale);
-  assert.equal(renders, 3, 'each exact endpoint is painted');
+  assert.deepEqual(landings, [false, false, true], 'only the return endpoint paints the book on the floor canvas');
   for (const [object, matrix] of localMatrices) assert.deepEqual(object.matrix.elements, matrix.elements);
 });
 

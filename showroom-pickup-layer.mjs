@@ -48,28 +48,24 @@ export function createShowroomPickupLayer({ scene, renderer, lights }) {
   };
 }
 
-// Draw the same moving shell under the viewer's actual lights and exposure.
-// Both passes share a projection while they crossfade. Once the room pass is
-// gone we can narrow the lens, keeping the front cover at the same screen size.
-export function createPickupView(THREE, model, roomCamera, viewer) {
+// Draw one opaque shell from table to viewer. Only the light contributions,
+// exposure and finish change as it travels, never the opacity of the canvas.
+export function createPickupView(THREE, model, roomCamera, viewer, room) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(roomCamera.fov, roomCamera.aspect, .01, 100);
   const face = model.getObjectByName('showroom-front-cover');
   const center = new THREE.Vector3();
-  const lights = viewer.scene.children.filter(child => child.isLight).map(source => {
+  const addLight = source => {
     const light = source.clone();
     scene.add(light);
     return {source, light};
-  });
+  };
+  const roomLights = room.lights.map(addLight);
+  const viewerLights = viewer.scene.children.filter(child => child.isLight).map(addLight);
+  const environment = new THREE.Quaternion(), identity = new THREE.Quaternion();
+  const white = new THREE.Color(0xffffff);
   const shade = model.userData.showroomCoverShade;
-  const covers = new Map(shade.materials.map(({material,originalColor,originalEmissive}) => {
-    const held = material.clone();
-    held.color.copy(originalColor);
-    held.emissive.copy(originalEmissive);
-    held.specularIntensity = 1;
-    held.specularColor.set(0xffffff);
-    return [material, held];
-  }));
+  const covers = new Map(shade.materials.map(({material}) => [material, material.clone()]));
   // Share geometry, grain and artwork without cloning circular binder metadata.
   const meshes = [];
   model.traverse(source => {
@@ -90,18 +86,39 @@ export function createPickupView(THREE, model, roomCamera, viewer) {
   return {
     render() {
       const progress = ((shade.scale ?? shade.restScale) - shade.restScale) / (1 - shade.restScale);
-      const opacity = THREE.MathUtils.smoothstep(progress, .14, .72);
-      viewer.renderer.domElement.style.opacity = String(opacity);
-      if (!opacity) return false;
+      const blend = THREE.MathUtils.smoothstep(progress, .14, .72);
+      roomCamera.updateMatrixWorld();
+      const view = roomCamera.matrixWorldInverse;
+      // Meshes are in camera space. Bring the floor lights into that same
+      // space so the highlights still come from the room as the book lifts.
+      for (const {source,light} of roomLights) {
+        light.position.copy(source.position).transformDirection(view);
+        light.intensity = source.intensity * (1 - blend);
+      }
+      for (const {source,light} of viewerLights) light.intensity = source.intensity * blend;
       scene.environment = viewer.scene.environment;
-      scene.environmentIntensity = viewer.scene.environmentIntensity;
-      for (const {source,light} of lights) light.intensity = source.intensity;
+      scene.environmentIntensity = THREE.MathUtils.lerp(room.scene.environmentIntensity,viewer.scene.environmentIntensity,blend);
+      // Both contexts use RoomEnvironment. Rotate the viewer's own map from
+      // room space to studio space (r165 negates the sampling angles).
+      environment.copy(roomCamera.quaternion).slerp(identity,blend);
+      const rotation = scene.environmentRotation.setFromQuaternion(environment);
+      rotation.set(-rotation.x,-rotation.y,-rotation.z);
+      for (const [source,held] of covers) {
+        held.color.copy(source.color);
+        held.emissive.copy(source.emissive);
+        // Phones omit the studio map, and it can still be warming up on a
+        // first lift. Match the room's soft reflected fill until it fades.
+        if (!scene.environment && held.emissiveIntensity > 0) {
+          held.emissive.addScalar(.02 * (1 - blend) / held.emissiveIntensity);
+        }
+        held.specularIntensity = THREE.MathUtils.lerp(source.specularIntensity,1,blend);
+        held.specularColor.copy(source.specularColor).lerp(white,blend);
+      }
+      // Keep the projected front cover size fixed as the lens narrows.
       camera.aspect = roomCamera.aspect;
       camera.fov = THREE.MathUtils.lerp(roomCamera.fov, viewer.fov, THREE.MathUtils.smoothstep(progress,.72,1));
       camera.updateProjectionMatrix();
-      roomCamera.updateMatrixWorld();
       model.updateWorldMatrix(true,true);
-      const view = roomCamera.matrixWorldInverse;
       const z = center.setFromMatrixPosition(face.matrixWorld).applyMatrix4(view).z;
       const dz = z * (camera.projectionMatrix.elements[5] / roomCamera.projectionMatrix.elements[5] - 1);
       for (const {source,mesh} of meshes) {
@@ -110,8 +127,13 @@ export function createPickupView(THREE, model, roomCamera, viewer) {
         mesh.matrix.elements[14] += dz;
         mesh.matrixWorldNeedsUpdate = true;
       }
-      viewer.renderer.render(scene,camera);
-      return opacity === 1;
+      const exposure = viewer.renderer.toneMappingExposure;
+      try {
+        viewer.renderer.toneMappingExposure = THREE.MathUtils.lerp(room.renderer.toneMappingExposure,exposure,blend);
+        viewer.renderer.render(scene,camera);
+      } finally {
+        viewer.renderer.toneMappingExposure = exposure;
+      }
     },
     finish() {
       for (const material of covers.values()) material.dispose();

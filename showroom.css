@@ -26,7 +26,12 @@ html:has(#showroomLoader) .scene-transition-curtain { display:none; }
   #showroomLoader { transition:none; }
 }
 #showroomCanvas { position:fixed; inset:0; width:100%; height:100%; z-index:0; touch-action:none; }
-#binderCanvas.showroom-flying { position:fixed; left:var(--app-left); top:var(--app-top); z-index:1; pointer-events:none; }
+/* Keep the canvas in its viewer layout during the entire lift, even before
+   the gallery has loaded. Only the book is visible over the show floor. */
+.showroom-flying #galleryPanel, .showroom-flying #binderPanel {
+  display:grid !important; opacity:1; transition:none; pointer-events:none;
+}
+.showroom-flying #binderCanvas { visibility:visible; pointer-events:none; }
 body.showroom { background:#151718; }
 .showroom #table { background:transparent; }
 .showroom-walking #table, .showroom-walking .theme-switch { visibility:hidden; pointer-events:none; }
@@ -38,7 +43,7 @@ body.showroom { background:#151718; }
 #showroomTop span { margin-right:auto; text-shadow:0 1px 4px #000; }
 #showroomHint { position:absolute; bottom:28px; left:50%; transform:translateX(-50%); text-align:center; padding:12px 20px; border-radius:12px; background:#151719e8; width:max-content; max-width:85vw; }
 #showroomCrosshair { position:absolute; top:50%; left:50%; width:5px; height:5px; border-radius:50%; background:white; box-shadow:0 0 0 1px #0009; transform:translate(-50%,-50%); }
-.showroom:not(.showroom-walking) #showroomCrosshair, .showroom:not(.showroom-walking) #showroomEnter { display:none; }
+.showroom-flying #showroomCrosshair, .showroom:not(.showroom-walking) #showroomCrosshair, .showroom:not(.showroom-walking) #showroomEnter { display:none; }
 .showroom-walking #showroomReturn { display:none; }
 .showroom.is-light #showroomHud { color:#232323; }
 .showroom.is-light #showroomHud button, .showroom.is-light #showroomHud a, .showroom.is-light #showroomHint { background:#f4f1e9ed; border-color:#0003; }

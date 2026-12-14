@@ -31,22 +31,70 @@ test('background gallery refreshes and animation requests do not construct hidde
  assert.doesNotThrow(()=>context.renderGallery());assert.doesNotThrow(()=>context.startBinderRenderLoop());
 });
 
-test('first showroom paint includes all collection covers without waiting for the directory or exhibits',async()=>{
- const room=readFileSync(new URL('../../showroom.js',import.meta.url),'utf8');
+const room=readFileSync(new URL('../../showroom.js',import.meta.url),'utf8');
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('entry waits for both rows, all covers, wood and exhibits, then paints before revealing the room',async()=>{
  const start=room.indexOf('  for(const entry of bridge.collections)');
- const end=room.indexOf('  return { releaseBinderToHand',start);
+ const end=room.indexOf('  setInterval(',start);
  assert.ok(start>0 && end>start);
- const events=[],frames=[];
+ const events=[],frames=[],finish={};
+ const pending=id=>new Promise(resolve=>{finish[id]=resolve;});
  const context=vm.createContext({
-  bridge:{collections:['a','b','c']},addBinder:id=>events.push(id),endZ:0,sceneDirty:true,tables:[],
-  portal:{place(){},prepare:async()=>events.push('portal')},renderShowroom:()=>events.push('paint'),
-  refresh:()=>{events.push('directory');return new Promise(()=>{});},
-  requestAnimationFrame:fn=>frames.push(fn),setInterval(){},
-  addClearDisplay:()=>events.push('clear'),addReflectionDisplay:()=>events.push('reflection'),
-  addValkyrieDisplay:()=>events.push('valkyrie'),addPackDisplay:()=>events.push('pack'),
+  bridge:{collections:['a','b','c'],collectionCoversReady:()=>pending('emblems')},
+  addBinder:id=>events.push(id),endZ:0,previous:0,busy:true,woodReady:pending('wood'),
+  portal:{prepare:async()=>{}},frame:now=>events.push(now),
+  refresh:initial=>{assert.equal(initial,true);return pending('directory');},
+  requestAnimationFrame:fn=>frames.push(fn),
+  addClearDisplay:()=>pending('clear'),addReflectionDisplay:()=>pending('reflection'),
+  addValkyrieDisplay:()=>pending('valkyrie'),addPackDisplay:()=>pending('pack'),
+ });
+ const ready=vm.runInContext('(async()=>{'+room.slice(start,end)+'})()',context).then(()=>events.push('ready'));
+ assert.deepEqual(events,['a','b','c']);
+ for(const part of ['wood','emblems','clear','reflection','valkyrie','directory'])finish[part]();
+ await tick();
+ assert.equal(frames.length,0);
+ assert.equal(context.busy,true);
+ finish.pack();
+ await tick();
+ assert.equal(frames.length,1);
+ frames.shift()(123);
+ await ready;
+ assert.deepEqual(events,['a','b','c',123,'ready']);
+ assert.equal(context.busy,false);
+});
+
+test('initial directory waits for pagination, shared seats, artwork and tabletop displays',async()=>{
+ const start=room.indexOf('  async function refresh('),end=room.indexOf('  const pointerControls=',start);
+ const inserted=[],finish={};
+ const pending=key=>new Promise(resolve=>{finish[key]=resolve;});
+ const context=vm.createContext({
+  directoryLoading:false,active:null,busy:true,addresses:new Set(),binders:[],endZ:0,
+  count:{},status:{},touchMode:false,seatFor:i=>({row:0}),
+  bridge:{list:async cursor=>cursor?pending('page2'):{binders:[{walletAddress:'a'}],nextCursor:'next'}},
+  multiplayer:{registerSeats:()=>pending('seats'),seats:['b','a']},
+  addBinder:entry=>{inserted.push(entry.walletAddress);return {displayReady:pending(entry.walletAddress)};},
+  loadFloorFronts:items=>{assert.equal(items.length,2);return pending('covers');},
  });
  vm.runInContext(room.slice(start,end),context);
- assert.deepEqual(events,['a','b','c','paint','directory']);
- frames.shift()();
- assert.deepEqual(events.slice(5),['portal','clear','reflection','valkyrie','pack']);
+ const ready=context.refresh(true);
+ await tick();
+ assert.deepEqual(inserted,[]);
+ finish.page2({binders:[{walletAddress:'b'}]});
+ await tick();
+ assert.deepEqual(inserted,[]);
+ finish.seats();
+ await tick();
+ assert.deepEqual(inserted,['b','a']);
+ finish.a();finish.covers();
+ await tick();
+ assert.equal(context.directoryLoading,true);
+ finish.b();
+ await ready;
+ assert.equal(context.directoryLoading,false);
+ context.bridge.list=async()=>{throw new Error('offline');};
+ await assert.rejects(context.refresh(true),/offline/);
+ assert.equal(context.directoryLoading,false);
+ await context.refresh();
+ assert.match(context.count.textContent,/Could not refresh/);
 });
