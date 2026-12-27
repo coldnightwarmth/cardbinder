@@ -14,7 +14,7 @@ import { PONCHO_CARDS } from "../poncho-data.js";
 const require = createRequire(import.meta.url);
 const sharp = loadSharp();
 const root = process.cwd();
-const expectedAppVersion = "cardnft-493";
+const expectedAppVersion = "cardnft-541";
 const requestedIds = process.argv.slice(2);
 const collections = requestedIds.length
   ? requestedIds.map((id) => {
@@ -575,8 +575,8 @@ for (const collection of collections) {
   for (const value of [
     `data-collection-id="${collection.id}"`,
     "<title>cards.art</title>",
-    'type="image/png" href="../cardnft.png"',
-    'rel="apple-touch-icon" href="../cardnft.png"',
+    'type="image/png" href="https://cards-art-assets.pages.dev/cardnft.png"',
+    'rel="apple-touch-icon" href="https://cards-art-assets.pages.dev/cardnft.png"',
     `aria-label="3D ${collection.label} viewer"`,
     `aria-label="Rotatable ${collection.label}"`,
     `aria-label="${collection.label} gallery"`,
@@ -584,7 +584,7 @@ for (const collection of collections) {
     `../app.js?v=${expectedAppVersion}`,
     "../vendor/three.module.min.js?v=three-r165-min-1",
     "../browser-traits-catalog.js?v=browser-traits-14",
-    "../styles.css?v=cardnft-171",
+    "../styles.css?v=cardnft-172",
     'id="binderTradeModeButton"',
   ]) {
     assert(page.includes(value), `${collection.id} page is missing ${JSON.stringify(value)}`);

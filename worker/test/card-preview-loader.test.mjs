@@ -1,14 +1,16 @@
+import { ASSET_BASE } from '../../asset-origin.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCardPreviewLoader} from '../../card-preview-loader.mjs';
-import {existsSync} from 'node:fs';
+import { assetInventory } from '../../asset-host/inventory.mjs';
 
 test('Clear only replaces known thumbnail requests and preserves the full resolution source', async () => {
  const loader = createCardPreviewLoader();
  const original = 'https://cdn.lil.org/nft/clear_cards/cards/clean_dark/1.webp';
  const thumb = await loader.urlFor(original);
  assert.match(thumb, /assets\/view-previews\/clear\/[a-f0-9]+\.webp$/);
- assert.ok(existsSync(new URL(thumb)));
+ assert.ok(thumb.startsWith(ASSET_BASE));
+ assert.ok(assetInventory().get(new URL(thumb).pathname.slice(1)).size > 0);
  assert.equal(await loader.urlFor(original, {width: 700}), original);
  assert.equal(await loader.urlFor(original + '?other'), original + '?other');
 });

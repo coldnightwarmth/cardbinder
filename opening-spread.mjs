@@ -1,6 +1,6 @@
 // These two numbered binders have large catalogs. Resolve the opening spread
 // in parallel with the catalog and Three.js, sharing the viewer's manifest.
-import { cardPreviewUrl } from "./card-preview-loader.mjs?v=4";
+import { cardPreviewUrl } from "./card-preview-loader.mjs?v=5";
 
 function preloadOpeningSpread() {
   const id = document.documentElement.dataset.collectionId;

@@ -1,3 +1,4 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import * as THREE from 'three';
 import { GLTFLoader } from './vendor/GLTFLoader.js?v=three-r165-gltf-1';
 import { DRACOLoader } from './vendor/DRACOLoader.js?v=three-r165-draco-1';
@@ -7,7 +8,7 @@ export async function createShowroomAngelgotchi() {
   draco.setWorkerLimit(1);
   let model;
   try {
-    model=(await new GLTFLoader().setDRACOLoader(draco).loadAsync(new URL('./assets/models/table-display/angelgotchi.glb?v=table-display-1',import.meta.url).href)).scene;
+    model=(await new GLTFLoader().setDRACOLoader(draco).loadAsync(new URL('./assets/models/table-display/angelgotchi.glb?v=table-display-1',ASSET_BASE).href)).scene;
   } finally {draco.dispose();}
   // Match the table-view model's upright orientation while preserving its materials.
   const materials=new Set();

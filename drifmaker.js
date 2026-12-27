@@ -1,18 +1,19 @@
-import portraitThumbnail from './assets/view-previews/portrait.mjs?v=1';
-import {IMAGE_BACKGROUNDS} from './drifmaker-portrait-art.mjs?v=3';
-import {PORTRAIT_OVERLAYS,setPortraitOverlay,renderPortraitScene,disposePortraitOverlay} from './drifmaker-portrait-art.mjs?v=3';
+import { ASSET_BASE } from "./asset-origin.mjs";
+import portraitThumbnail from './assets/view-previews/portrait.mjs?v=2';
+import {IMAGE_BACKGROUNDS} from './drifmaker-portrait-art.mjs?v=4';
+import {PORTRAIT_OVERLAYS,setPortraitOverlay,renderPortraitScene,disposePortraitOverlay} from './drifmaker-portrait-art.mjs?v=4';
 import {createHeldCard,createHeldCardFollower,disposeHeldCard} from './drifmaker-held-card.mjs?v=1';
-import {validPortraitBackground,backgroundCSS,setPortraitSceneBackground,disposePortraitBackground} from './drifmaker-background.mjs?v=4';
-import {createLookHistory,normalizeLook} from './drifmaker-bookmarks.mjs?v=21';
-import {createBookmarkControls} from './drifmaker-bookmark-controls.mjs?v=21';
-import {createBookmarkRenderer} from './drifmaker-bookmark-renderer.mjs?v=21';
+import {validPortraitBackground,backgroundCSS,setPortraitSceneBackground,disposePortraitBackground} from './drifmaker-background.mjs?v=5';
+import {createLookHistory,normalizeLook} from './drifmaker-bookmarks.mjs?v=22';
+import {createBookmarkControls} from './drifmaker-bookmark-controls.mjs?v=22';
+import {createBookmarkRenderer} from './drifmaker-bookmark-renderer.mjs?v=22';
 import {POSES,PORTRAIT_POSES,normalizePose,normalizePortraitPose} from './drifmaker-poses.mjs?v=5';
-import {randomizeLook,exportRarity,importRarity,rarityCategory} from './drifmaker-rarity.mjs?v=22';
-import {createRarityEditor} from './drifmaker-rarity-controls.mjs?v=22';
+import {randomizeLook,exportRarity,importRarity,rarityCategory} from './drifmaker-rarity.mjs?v=23';
+import {createRarityEditor} from './drifmaker-rarity-controls.mjs?v=23';
 import * as THREE from 'three';
-import {createShowroomAvatar} from './showroom-avatar.js?v=43';
+import {createShowroomAvatar} from './showroom-avatar.js?v=44';
 import {BODY_COLORS,BODY_STYLES,BODY_STYLE_COLORS,LEG_OVERRIDE_TOPS,isOriginalHead,EAR_COMPATIBLE_HEADS,PORTRAIT_BACKGROUNDS,CATEGORIES,DEFAULT_APPEARANCE,normalizeAppearance,loadAppearance,characterId,characterCategories,characterDefaults,DRILADY_DEFAULT_APPEARANCE,usesBaseHead,headAllowsEars,topOverridesLegs} from './drifmaker-config.mjs?v=23';
-import {PORTRAIT_COMPOSITION,createPortraitAvatar,configurePortraitCamera,capturePortrait,portraitPoseComposition} from './drifmaker-portrait.mjs?v=10';
+import {PORTRAIT_COMPOSITION,createPortraitAvatar,configurePortraitCamera,capturePortrait,portraitPoseComposition} from './drifmaker-portrait.mjs?v=11';
 import {createDrifmakerEnvironment} from './drifmaker-lighting.mjs?v=1';
 import {jumpHeight} from './showroom-locomotion.mjs?v=3';
 
@@ -75,7 +76,7 @@ function prepareCategory(category){
  const buttons=[...panel.querySelectorAll('[data-option]')].filter(button=>button.dataset.option!=='none');
  const species=controlsCharacter;
  const work=(async()=>{
-  const entries=buttons.length?await fetch(new URL('./assets/drifmaker/wardrobe/'+species+'-'+category+'.json?v=1',import.meta.url))
+  const entries=buttons.length?await fetch(new URL('./assets/drifmaker/wardrobe/'+species+'-'+category+'.json?v=1',ASSET_BASE))
    .then(response=>{if(!response.ok)throw Error('Missing wardrobe thumbnails');return response.json();}):{};
   const art=[];
   for(const button of buttons){
@@ -147,7 +148,7 @@ function makeControls(){
    const button=document.createElement('button');button.type='button';button.className='option';button.dataset.portraitCategory=category;button.dataset.portraitOption=option.id;button.title=option.label;
    const art=document.createElement('span');art.className='option-art';
    const src=category==='background'?IMAGE_BACKGROUNDS[option.id]:option.src;
-   if(src)art.dataset.portraitSrc=portraitThumbnail(src)||src;
+   if(src)art.dataset.portraitSrc=portraitThumbnail(src)||new URL(src,ASSET_BASE).href;
    else if(category==='background')art.style.background=backgroundCSS(option.id);
    else art.innerHTML=icon(category,option.id);
    const label=document.createElement('span');label.className='option-label';label.textContent=option.label;button.append(art,label);

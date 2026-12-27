@@ -1,7 +1,8 @@
+import { ASSET_BASE } from "../asset-origin.mjs";
 import * as THREE from "three";
 import { TrackballControls } from "../vendor/TrackballControls.js";
 
-import previewForCrop from "./previews.mjs?v=1";
+import previewForCrop from "./previews.mjs?v=2";
 
 // Art files are static. A per-visit timestamp prevented reuse across visits.
 const ASSET_VERSION = "art-1";
@@ -4134,13 +4135,14 @@ function tokenSet(fileName) {
 }
 
 function urlFor(directory, fileName) {
-  return `${directory}/${encodeURIComponent(fileName)}?v=${ASSET_VERSION}`;
+  return new URL(`artmtg/${directory}/${encodeURIComponent(fileName)}?v=${ASSET_VERSION}`, ASSET_BASE).href;
 }
 
 function loadImage(src) {
   if (imageCache.has(src)) return imageCache.get(src);
   const promise = new Promise((resolve, reject) => {
     const image = new Image();
+    image.crossOrigin = "anonymous";
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error(`Unable to load ${src}`));
     image.src = src;

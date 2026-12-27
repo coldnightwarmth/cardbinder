@@ -1,3 +1,4 @@
+import { ASSET_BASE } from '../../asset-origin.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -37,8 +38,8 @@ test('showroom optimized geometry stays within near and far budgets',()=>{
 });
 test('near detail stays hidden until prepared and distance hysteresis prevents flicker',async()=>{
  const source=readFileSync(new URL('../../showroom-exhibit-lod.js',import.meta.url),'utf8');let loads=0;
- const context=vm.createContext({THREE,URL,performance:{now:()=>1000},setTimeout:fn=>fn(),console,loader:{loadAsync:async()=>{loads++;return {scene:new THREE.Group()};}}});
- vm.runInContext(source.slice(source.indexOf('let upgrades='),source.indexOf('// Keep clear')).replace('export ','').replaceAll('import.meta.url',"'http://localhost/showroom-exhibit-lod.js'"),context);
+ const context=vm.createContext({ASSET_BASE,THREE,URL,performance:{now:()=>1000},setTimeout:fn=>fn(),console,loader:{loadAsync:async()=>{loads++;return {scene:new THREE.Group()};}}});
+ vm.runInContext(source.slice(source.indexOf('let upgrades='),source.indexOf('// Keep clear')).replace('export ',''),context);
  const root=await context.createExhibitLOD('frame'),lod=root.userData.exhibitLOD,far=root.children[0];
  let prepared;const pending=new Promise(resolve=>prepared=resolve);lod.update(1,1,()=>pending);
  await new Promise(resolve=>setImmediate(resolve));const near=root.children[1];assert.equal(loads,2);assert.equal(far.visible,true);assert.equal(near.visible,false);

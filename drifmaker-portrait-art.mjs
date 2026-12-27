@@ -1,3 +1,4 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import {CHARACTER_COLLECTION} from './drifmaker-character-collection.mjs?v=1';
 import {MINOTE_CATALOG} from './drifmaker-minote.mjs?v=1';
 export const IMAGE_BACKGROUNDS=Object.freeze({...Object.fromEntries(CHARACTER_COLLECTION.background.map(({id})=>[id,`/assets/drifmaker/portrait/collection-wave/${id}.png`])),...Object.fromEntries(MINOTE_CATALOG.background.map(({id})=>[id,`/assets/drifmaker/portrait/minote/${id}.svg`])),spiral:'/assets/drifmaker/portrait/spiral.png',blackops:'/assets/drifmaker/portrait/black-ops.png'});
@@ -15,7 +16,7 @@ const textures=new Map(),layers=new WeakMap(),versions=new WeakMap();
 // The immutable source images are shared across preview/export contexts.
 // Preserve their supplied alpha; a full-frame quad composites above the avatar.
 export function loadPortraitTexture(THREE,src){
- if(!textures.has(src))textures.set(src,new THREE.TextureLoader().loadAsync(src).then(texture=>{
+ if(!textures.has(src))textures.set(src,new THREE.TextureLoader().loadAsync(new URL(src,ASSET_BASE).href).then(texture=>{
   texture.colorSpace=THREE.SRGBColorSpace;return texture;
  }).catch(error=>{textures.delete(src);throw error;}));
  return textures.get(src);

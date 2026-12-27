@@ -1,15 +1,30 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <link rel="preconnect" href="https://cards-art-assets.pages.dev/" crossorigin>
+  <script>
+    // Begin just the selected character's base mesh during module loading.
+    try {
+      const look = JSON.parse(localStorage.getItem("cards-art:drifmaker:appearance:v1"));
+      const model = look?.character === "drilady" ? "drilady-base.glb?v=8" : "drifella-customizable.glb?v=16";
+      const link = document.createElement("link");
+      link.rel = "preload";
+      link.as = "fetch";
+      link.crossOrigin = "anonymous";
+      link.href = "https://cards-art-assets.pages.dev/assets/models/avatars-optimized/" + model;
+      document.head.append(link);
+    } catch {}
+  </script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#eeede6">
   <meta name="description" content="Create, bookmark, and export your own 3D Drifella and Drilady portraits.">
   <title>Drifmaker — cards.art</title>
-  <link rel="icon" type="image/png" href="/cardnft.png">
+  <link rel="icon" type="image/png" href="https://cards-art-assets.pages.dev/cardnft.png">
   <link rel="stylesheet" href="/drifmaker.css?v=15">
   <link rel="stylesheet" href="/button-motion.css?v=2">
   <script type="importmap">{"imports":{"three":"/vendor/three.module.min.js?v=three-r165-min-1"}}</script>
+  <link rel="modulepreload" href="/asset-origin.mjs">
 </head>
 <body>
   <header class="topbar">
@@ -52,6 +67,6 @@
   <dialog id="portraitExportDialog" class="portrait-dialog" aria-labelledby="portraitExportTitle"><button id="closePortraitDialog" class="dialog-close" aria-label="Close PNG preview">×</button><h2 id="portraitExportTitle">PNG preview</h2><img id="exportedPortrait" alt="Character portrait PNG"><p id="portraitFileDetails"></p><a id="savePortraitFile" class="apply-button" download="my-drifella-portrait.png"><span>Save PNG</span><span aria-hidden="true">↓</span></a></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <noscript><p class="noscript">Enable JavaScript to use the 3D character editor.</p></noscript>
-  <script type="module" src="/drifmaker.js?v=37"></script>
+  <script type="module" src="/drifmaker.js?v=38"></script>
 </body>
 </html>

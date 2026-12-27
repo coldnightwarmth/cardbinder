@@ -19,6 +19,7 @@
     "deploy:pages": "npm run build:pages && wrangler pages deploy",
     "dev": "wrangler dev --local --config wrangler-worker.jsonc --var ALLOW_LOCALHOST_ORIGINS:true",
     "smoke:local": "node scripts/smoke-local-auth.mjs",
+    "pretest": "node ../asset-host/sync.mjs test-assets",
     "test": "node --test test/*.test.mjs",
     "dev:showroom": "wrangler dev --config wrangler-showroom.jsonc --port 8788 --inspector-port 9230",
     "deploy:showroom": "node scripts/build-showroom-catalog.mjs && wrangler deploy --config wrangler-showroom.jsonc"

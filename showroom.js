@@ -1,12 +1,13 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import {createPoseState} from './drifmaker-poses.mjs?v=5';
 import {createVerticalMovement,HOP_GRACE} from './showroom-locomotion.mjs?v=3';
 import {createShowroomPointerLock} from './showroom-pointer-lock.mjs';
 import {createChatInput} from './showroom-chat.js?v=5';
-import {createShowroomRitualEffects,ritualPixelRatio} from './showroom-ritual-effects.js?v=5';
-import { createExhibitBudget } from './showroom-exhibit-lod.js?v=3';
+import {createShowroomRitualEffects,ritualPixelRatio} from './showroom-ritual-effects.js?v=6';
+import { createExhibitBudget } from './showroom-exhibit-lod.js?v=4';
 import { createSceneIndex } from './showroom-scene-index.mjs';
 import { createShowroomPickupLayer, createPickupView } from './showroom-pickup-layer.mjs?v=3';
-import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=52';
+import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=53';
 import { createShowroomSky } from './showroom-sky.js?v=5';
 import * as THREE from 'three';
 import { createShowroomColumns } from './showroom-columns.js?v=14';
@@ -387,7 +388,7 @@ export async function initShowroom(bridge) {
     reflectionReady=false;sceneDirty=true;
   }
   // The showroom has only a dark theme; don't fetch/decode the unused light map.
-  const woodReady=new THREE.TextureLoader().loadAsync('/assets/ui/table-wood-seamless.png').then(texture=>{
+  const woodReady=new THREE.TextureLoader().loadAsync(new URL('/assets/ui/table-wood-seamless.png',ASSET_BASE).href).then(texture=>{
     texture.colorSpace=THREE.SRGBColorSpace;
     texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
     texture.repeat.set(1,2);
@@ -1785,7 +1786,7 @@ export async function initShowroom(bridge) {
     const clearBinder=binders.find(item=>item.entry.collectionId==='clear');
     if(clearBinder) {
       try {
-        const {createShowroomDratini}=await import('./showroom-dratini.js?v=11');
+        const {createShowroomDratini}=await import('./showroom-dratini.js?v=12');
         const display=await createShowroomDratini(renderer,scene.environment);
         display.position.set(clearBinder.home.x+.35,.803+display.userData.tableHeightOffset,clearBinder.home.z+.57);
         display.rotation.y=-Math.PI/2;
@@ -1809,7 +1810,7 @@ export async function initShowroom(bridge) {
     const reflectionBinder=binders.find(item=>item.entry.collectionId==='reflection2');
     if(reflectionBinder) {
       try {
-        const {createShowroomGremlin}=await import('./showroom-gremlin.js?v=8');
+        const {createShowroomGremlin}=await import('./showroom-gremlin.js?v=9');
         const figure=await createShowroomGremlin();
         // Left from the aisle, with the feet on the tabletop and the face toward visitors.
         // Table top: .78 base + .046 extrusion + .006 bevel; allow .002 clearance.
@@ -1824,7 +1825,7 @@ export async function initShowroom(bridge) {
     const valkyrieBinder=binders.find(item=>item.entry.collectionId==='godsofdestiny');
     if(valkyrieBinder) {
       try {
-        const {createShowroomAngelgotchi}=await import('./showroom-angelgotchi.js?v=3');
+        const {createShowroomAngelgotchi}=await import('./showroom-angelgotchi.js?v=4');
         const figure=await createShowroomAngelgotchi();
         figure.position.set(valkyrieBinder.home.x+.38,.834,valkyrieBinder.home.z-.59);
         figure.rotation.y=-Math.PI/2-THREE.MathUtils.degToRad(12);
@@ -1837,7 +1838,7 @@ export async function initShowroom(bridge) {
     const cardNft2Binder=binders.find(item=>item.entry.collectionId==='cardnft2');
     if(cardNft2Binder) {
       try {
-        const {createShowroomPack}=await import('./showroom-pack.js?v=5');
+        const {createShowroomPack}=await import('./showroom-pack.js?v=6');
         const pack=await createShowroomPack(renderer);
         pack.position.set(cardNft2Binder.home.x,.832,cardNft2Binder.home.z-.64);
         const bounds=new THREE.Box3().setFromObject(pack);

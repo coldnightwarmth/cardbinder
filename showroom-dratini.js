@@ -1,12 +1,13 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import * as THREE from 'three';
-import { createExhibitLOD } from './showroom-exhibit-lod.js?v=3';
+import { createExhibitLOD } from './showroom-exhibit-lod.js?v=4';
 
 const SHOWROOM_CLEAR_FRAME_TRANSMISSION = 0.97;
 
 // Standalone exhibit: the GLB embeds the same V19 clear-resin physical
 // material (transmission, IOR and clearcoat) as the individual Clear Cards.
 export async function createShowroomDratini(renderer, environment) {
-  const base = new URL('./assets/models/showroom-dratini/', import.meta.url);
+  const base = new URL('./assets/models/showroom-dratini/', ASSET_BASE);
   const textures = new THREE.TextureLoader();
   const [frame,front,back]=await Promise.all([
     createExhibitLOD('frame',model=>{

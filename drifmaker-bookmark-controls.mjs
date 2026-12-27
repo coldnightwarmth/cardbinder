@@ -1,6 +1,6 @@
-import {readBookmarkFiles} from './drifmaker-bookmark-import.mjs?v=10';
-import {backgroundCSS} from './drifmaker-background.mjs?v=4';
-import {MAX_BOOKMARKS,createBookmarkStore,lookKey,exportBookmarkZip} from './drifmaker-bookmarks.mjs?v=21';
+import {readBookmarkFiles} from './drifmaker-bookmark-import.mjs?v=11';
+import {backgroundCSS} from './drifmaker-background.mjs?v=5';
+import {MAX_BOOKMARKS,createBookmarkStore,lookKey,exportBookmarkZip} from './drifmaker-bookmarks.mjs?v=22';
 
 export function createBookmarkControls({panel,saveButton,getLook,loadLook,render,download,toast}){
  let storage;try{storage=localStorage;}catch{storage={getItem(){throw Error();},setItem(){throw Error();}};}

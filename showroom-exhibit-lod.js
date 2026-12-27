@@ -1,3 +1,4 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import * as THREE from 'three';
 import {GLTFLoader} from './vendor/GLTFLoader.js?v=three-r165-gltf-1';
 import {DRACOLoader} from './vendor/DRACOLoader.js?v=three-r165-draco-1';
@@ -7,7 +8,7 @@ const loader=new GLTFLoader().setDRACOLoader(draco);
 let upgrades=Promise.resolve();
 export async function createExhibitLOD(name,configure=()=>{}) {
  const load=async level=>{
-  const {scene}=await loader.loadAsync(new URL(`./assets/models/showroom-optimized/${name}-${level}.glb`,import.meta.url).href);
+  const {scene}=await loader.loadAsync(new URL(`./assets/models/showroom-optimized/${name}-${level}.glb`,ASSET_BASE).href);
   configure(scene);
   scene.traverse(o=>{o.updateMatrix();o.matrixAutoUpdate=false;});return scene;
  };

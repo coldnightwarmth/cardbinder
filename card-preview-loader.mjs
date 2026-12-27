@@ -1,3 +1,4 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import { CARD_PREVIEW_MANIFESTS, CARD_PREVIEW_WIDTH } from './card-preview-index.mjs?v=2';
 
 async function requestManifest(url) {
@@ -13,7 +14,7 @@ async function requestManifest(url) {
 // Only thumbnail consumers opt into this loader. Inspection and export continue
 // to use original artwork, including original animation data.
 export function createCardPreviewLoader({
-  baseUrl = new URL('./', import.meta.url),
+  baseUrl = ASSET_BASE,
   manifests = CARD_PREVIEW_MANIFESTS,
   fetchManifest = requestManifest,
   retryDelay = 30000,
@@ -55,7 +56,7 @@ export function createCardPreviewLoader({
     // inspection and arbitrary remote URLs bypass the display cache.
     if (typeof source === 'string' && source.startsWith('https://cdn.lil.org/nft/clear_cards/cards/clean_dark/')) {
       try {
-        const {default: clearPreview} = await import('./assets/view-previews/clear.mjs?v=1');
+        const {default: clearPreview} = await import('./assets/view-previews/clear.mjs?v=2');
         const preview = clearPreview(source);
         return preview && !coolingDown(unavailable, preview) ? preview : source;
       } catch { return source; }

@@ -129,12 +129,12 @@ const page = await readFile(path.join(root, "poncho/index.html"), "utf8");
 assert(page.includes('data-collection-id="poncho"'), "Poncho page has the wrong collection ID");
 assert(page.includes("<title>cards.art</title>"), "Poncho page has the wrong tab title");
 assert(
-  page.includes('type="image/png" href="../cardnft.png"')
-    && page.includes('rel="apple-touch-icon" href="../cardnft.png"'),
+  page.includes('type="image/png" href="https://cards-art-assets.pages.dev/cardnft.png"')
+    && page.includes('rel="apple-touch-icon" href="https://cards-art-assets.pages.dev/cardnft.png"'),
   "Poncho page has the wrong favicon URL",
 );
-assert(page.includes("../app.js?v=cardnft-493"), "Poncho page has a stale app cache key");
-assert(page.includes("../styles.css?v=cardnft-171"), "Poncho page has a stale style cache key");
+assert(page.includes("../app.js?v=cardnft-541"), "Poncho page has a stale app cache key");
+assert(page.includes("../styles.css?v=cardnft-172"), "Poncho page has a stale style cache key");
 assert(page.includes("../wallet-auth.js?v=wallet-auth-8"), "Poncho page has a stale wallet auth cache key");
 assert(page.includes('id="binderOrderEditButton"'), "Poncho page is missing the binder order editor");
 assert(page.includes('id="binderTradeModeButton"'), "Poncho page is missing the trade marking control");

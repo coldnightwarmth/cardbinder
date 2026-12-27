@@ -1,7 +1,8 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import * as THREE from "three";
 import { createBinderHardware, createSleeveSurfaces } from "./binder-surfaces.mjs?v=6";
 import { getMiNoteCardRecord } from "./minote-collection.mjs";
-import { cardPreviewUrl, loadCardPreviewImage } from "./card-preview-loader.mjs?v=4";
+import { cardPreviewUrl, loadCardPreviewImage } from "./card-preview-loader.mjs?v=5";
 import { SUPPORTED_WALLET_CATALOG_VERSION } from "./supported-wallet-catalog.mjs?v=2";
 import { COLLECTION_CARD_COUNTS } from "./collection-card-counts.mjs?v=2";
 import { BROWSER_TRAIT_CATALOG } from "./browser-traits-catalog.js?v=browser-traits-14";
@@ -735,7 +736,7 @@ function usesEvilBinderPresentation() {
 
 const BINDER_INTRO_SPRITES = [
   {
-    url: new URL("./assets/ui/drif-iii-card-back-square.png", import.meta.url).href,
+    url: new URL("./assets/ui/drif-iii-card-back-square.png", ASSET_BASE).href,
     xRatio: 0,
     yRatio: 0.27,
     sizeRatio: 0.082,
@@ -745,13 +746,13 @@ const BINDER_INTRO_SPRITES = [
     focusHitboxYRatio: 0.19,
   },
   {
-    url: new URL("./assets/ui/drif-egg-sticker-square.png", import.meta.url).href,
+    url: new URL("./assets/ui/drif-egg-sticker-square.png", ASSET_BASE).href,
     xRatio: -0.285,
     yRatio: -0.08,
     sizeRatio: 0.072,
   },
   {
-    url: new URL("./assets/ui/drif-general-sprite-square.png", import.meta.url).href,
+    url: new URL("./assets/ui/drif-general-sprite-square.png", ASSET_BASE).href,
     xRatio: 0.29,
     yRatio: -0.08,
     sizeRatio: 0.074,
@@ -805,11 +806,11 @@ const BINDER_CARD_HEIGHT = BINDER_CARD_WIDTH * (CARD_HEIGHT / CARD_WIDTH);
 const BINDER_CARD_RADIUS = BINDER_CARD_WIDTH * (CARD_RADIUS / CARD_WIDTH);
 const BINDER_TRADE_STICKER_TEXTURE_URL = new URL(
   "./assets/ui/trade-sticker.webp?v=binder-stickers-2",
-  import.meta.url,
+  ASSET_BASE,
 ).href;
 const BINDER_LISTED_STICKER_TEXTURE_URL = new URL(
   "./assets/ui/listed-sticker.webp?v=binder-stickers-2",
-  import.meta.url,
+  ASSET_BASE,
 ).href;
 const BINDER_STICKER_RIGHT_EDGE = BINDER_CARD_WIDTH * 0.54;
 const BINDER_STICKER_BOTTOM_EDGE = -BINDER_CARD_HEIGHT * 0.52;
@@ -885,11 +886,11 @@ const BINDER_TABLE_DEPTH = 0.24;
 const BINDER_TABLE_RADIUS = 0.42;
 const BINDER_TABLE_SURFACE_TEXTURE_URL = new URL(
   "./assets/ui/table-wood-seamless.png?v=table-wood-1",
-  import.meta.url,
+  ASSET_BASE,
 ).href;
 const BINDER_TABLE_SURFACE_LIGHT_TEXTURE_URL = new URL(
   "./assets/ui/table-wood-light-seamless.png?v=table-wood-light-1",
-  import.meta.url,
+  ASSET_BASE,
 ).href;
 const BINDER_TABLE_SURFACE_REPEAT_X = 2.4;
 const BINDER_TABLE_SURFACE_REPEAT_Y = 2.7;
@@ -897,18 +898,18 @@ const BINDER_TABLE_DISPLAY_MODEL_HEIGHT = 1.04;
 const BINDER_TABLE_DISPLAY_MODEL_SPECS = Object.freeze([
   Object.freeze({
     id: "omom",
-    url: new URL("./assets/models/table-white-mesh.glb?v=table-model-1", import.meta.url).href,
+    url: new URL("./assets/models/table-white-mesh.glb?v=table-model-1", ASSET_BASE).href,
     materialProfile: "blue-resin",
   }),
   Object.freeze({
     id: "squishy",
-    url: new URL("./assets/models/table-display/squishy.glb?v=table-display-1", import.meta.url).href,
+    url: new URL("./assets/models/table-display/squishy.glb?v=table-display-1", ASSET_BASE).href,
     materialProfile: "embedded",
     yawOffset: Math.PI / 2 - THREE.MathUtils.degToRad(35),
   }),
   Object.freeze({
     id: "angelgotchi",
-    url: new URL("./assets/models/table-display/angelgotchi.glb?v=table-display-1", import.meta.url).href,
+    url: new URL("./assets/models/table-display/angelgotchi.glb?v=table-display-1", ASSET_BASE).href,
     materialProfile: "embedded",
     pitchOffset: -Math.PI / 2,
     scaleMultiplier: 1.24,
@@ -916,7 +917,7 @@ const BINDER_TABLE_DISPLAY_MODEL_SPECS = Object.freeze([
   }),
   Object.freeze({
     id: "thumbsup-grem",
-    url: new URL("./assets/models/showroom-optimized/gremlin-near.glb?v=table-display-2", import.meta.url).href,
+    url: new URL("./assets/models/showroom-optimized/gremlin-near.glb?v=table-display-2", ASSET_BASE).href,
     materialProfile: "matte-orange",
     scaleMultiplier: 0.9,
   }),
@@ -928,7 +929,7 @@ const BINDER_TABLE_DISPLAY_MODEL_MAX_OPACITY = 0.76;
 const BINDER_TABLE_DISPLAY_MODEL_REVEAL_DURATION_MS = 360;
 const BINDER_TABLE_COIN_TEXTURE_URL = new URL(
   "./assets/ui/table-swag-coin.png?v=table-coin-1",
-  import.meta.url,
+  ASSET_BASE,
 ).href;
 const BINDER_TABLE_COIN_RADIUS = 0.45;
 const BINDER_TABLE_COIN_THICKNESS = 0.063;
@@ -1918,7 +1919,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-57"),
+    import("./showroom.js?v=showroom-controls-58"),
     import("./showroom-hand.js?v=12"),
     createShowroomBridge(),
   ]);
@@ -2113,7 +2114,7 @@ async function createShowroomBridge() {
       // Fetch the two small compressed files while the lid moves. The user's
       // selection can join an in-flight fetch without waiting for a queue.
       for (const card of models.slice(0, 2)) {
-        const url = new URL(card.model, import.meta.url).href;
+        const url = new URL(card.model, ASSET_BASE).href;
         if (individualCardModelSourcePromises.has(url) || caseModelFiles.has(url)) continue;
         const file = fetch(url, {priority:"low"}).then(response => {
           if (!response.ok) throw Error("Case model unavailable");
@@ -2156,8 +2157,8 @@ async function createShowroomBridge() {
         // Keep the viewer mesh and materials pristine. The case uses its
         // own materials and lighter geometry for the two most detailed sculpts.
         const number = path.match(/\/clear_cards\/cards\/(44|127)\.glb$/)?.[1];
-        const original = new URL(path, import.meta.url).href;
-        let url = number ? new URL(`./assets/models/showroom-optimized/clear-${number}.glb`, import.meta.url).href : original;
+        const original = new URL(path, ASSET_BASE).href;
+        let url = number ? new URL(`./assets/models/showroom-optimized/clear-${number}.glb`, ASSET_BASE).href : original;
         try {
           const source = await loadIndividualCardModelSource(url).catch(error => {
             if (url === original) throw error;
@@ -2328,7 +2329,7 @@ async function createShowroomBridge() {
     async createSharedDisplay(descriptor) {const card=await this.resolveSharedCard(descriptor);return this.createDisplayCard(card.index);},
     async createSharedHandCard(descriptor) {
       const card=await this.resolveSharedCard(descriptor);
-      const urls=[card.image,new URL(cardBackAssetPath(CARDS[card.index]),import.meta.url).href];
+      const urls=[card.image,new URL(cardBackAssetPath(CARDS[card.index]),ASSET_BASE).href];
       const resources=await acquireHandTextures(urls);
       const textures=resources.value;
       const faces=textures.map(map=>new THREE.MeshBasicMaterial({map,toneMapped:false}));
@@ -2349,7 +2350,7 @@ async function createShowroomBridge() {
       group.userData.screensaverEffectActivity=1;
       try {
         if(card.model) {
-          const url=new URL(card.model,import.meta.url).href;
+          const url=new URL(card.model,ASSET_BASE).href;
           const source=await loadIndividualCardModelSource(url);
           const model=createIndividualCardModelInstance(source,url);
           group.userData.individualCardModelRoot=model;
@@ -4565,7 +4566,7 @@ function syncIndividualCardModel(
   if (!group) return Promise.resolve(false);
   group.userData.individualCardModelToken = requestToken;
   const modelPath = String(card?.model || "").trim();
-  const modelUrl = modelPath && load ? new URL(modelPath, import.meta.url).href : "";
+  const modelUrl = modelPath && load ? new URL(modelPath, ASSET_BASE).href : "";
   // A phone can keep only one full mesh. Do not evict the newly warmed
   // source when detaching the previous card from the viewer.
   removeIndividualCardModel(group, modelUrl);
@@ -4650,7 +4651,7 @@ function syncIndividualCardModel(
 function prewarmIndividualCardModelAssets(card) {
   const modelPath = String(card?.model || "").trim();
   if (!modelPath) return Promise.resolve(false);
-  const modelUrl = new URL(modelPath, import.meta.url).href;
+  const modelUrl = new URL(modelPath, ASSET_BASE).href;
   return Promise.all([
     loadIndividualCardModelSource(modelUrl),
     prepareIndividualCardModelRenderingProfile(card),
@@ -10168,7 +10169,7 @@ function getTransparentSwagPackStickerImageUrl(sourceImageUrl) {
     if (!SWAG_PACK_TRANSPARENT_STICKER_FILE_SET.has(filename)) return "";
     return new URL(
       `./assets/swag-pack/transparent/${filename}?v=swag-pack-transparent-1`,
-      import.meta.url,
+      ASSET_BASE,
     ).href;
   } catch {
     return "";
@@ -13777,7 +13778,7 @@ function createTraitThumbnailImage(collectionId, category, value, className, sou
   image.alt = "";
   image.loading = "lazy";
   image.decoding = "async";
-  const src = new URL(path, import.meta.url).href;
+  const src = new URL(path, ASSET_BASE).href;
   if (className === "trait-search-thumbnail" && typeof IntersectionObserver === "function") {
     traitThumbnailObserver ||= new IntersectionObserver((entries, observer) => {
       for (const {target, isIntersecting} of entries) {
@@ -17665,7 +17666,7 @@ function getBinderFrontCoverEmblemTexture(collectionId = ACTIVE_COLLECTION_ID) {
   const cachedPromise = binderFrontCoverEmblemTexturePromises.get(collectionId);
   if (cachedPromise) return cachedPromise;
 
-  const url = new URL(getBinderFrontCoverEmblemAsset(collectionId), import.meta.url).href;
+  const url = new URL(getBinderFrontCoverEmblemAsset(collectionId), ASSET_BASE).href;
   const texturePromise = loadTexture(url, { mipmaps: true })
     .then((texture) => {
       binderFrontCoverEmblemTextures.set(collectionId, texture);
@@ -25246,7 +25247,7 @@ function getCachedNftTexture(card, { fetchPriority = "auto" } = {}) {
   if (nftTextureCache.has(key)) {
     const entry = nftTextureCache.get(key);
     if (!entry.texture && fetchPriority === "high") {
-      const pending = textureImageLoads.get(new URL(key, import.meta.url).href);
+      const pending = textureImageLoads.get(new URL(key, ASSET_BASE).href);
       if (pending && "fetchPriority" in pending.image) pending.image.fetchPriority = "high";
     }
     nftTextureCache.delete(key);
@@ -25492,7 +25493,7 @@ function getBackTextureForAssetPath(assetPath) {
     return backTexturePromises.get(assetPath);
   }
 
-  const promise = loadTexture(new URL(assetPath, import.meta.url).href, { mipmaps: true })
+  const promise = loadTexture(new URL(assetPath, ASSET_BASE).href, { mipmaps: true })
     .then((texture) => {
       backTextures.set(assetPath, texture);
       warmBackTextureForImmediateDisplay(texture);
@@ -25642,7 +25643,7 @@ function configureDisplayTexture(
 async function loadBinderDisplayTexture(card) {
   const sprite = getAnimatedSpriteInfo(card);
   const sourceUrl = sprite
-    ? new URL(sprite.file, import.meta.url).href
+    ? new URL(sprite.file, ASSET_BASE).href
     : cardAssetUrl(card);
   const image = await loadCardPreviewImage(sourceUrl, loadTextureImage, { width: BINDER_TEXTURE_FRAME_WIDTH });
   const columns = Math.max(1, Number(sprite?.columns) || 1);
@@ -25856,7 +25857,7 @@ function loadAnimatedTexture(card, { fetchPriority = "auto" } = {}) {
   const load = fetchPriority === "high" ? loadHighPriorityTexture : loadTexture;
   if (!sprite) return load(cardAssetUrl(card));
 
-  return load(new URL(sprite.file, import.meta.url).href).then((texture) => {
+  return load(new URL(sprite.file, ASSET_BASE).href).then((texture) => {
     configureAnimatedTexture(texture, sprite);
     return texture;
   });
@@ -26503,11 +26504,11 @@ function addPaperNoise(ctx, width, height, opacity) {
 }
 
 function cardAssetUrl(card) {
-  return new URL(cardAssetPath(card), import.meta.url).href;
+  return new URL(cardAssetPath(card), ASSET_BASE).href;
 }
 
 function cardStillAssetUrl(card) {
-  return new URL(card?.file || cardAssetPath(card), import.meta.url).href;
+  return new URL(card?.file || cardAssetPath(card), ASSET_BASE).href;
 }
 
 function cardAssetPath(card) {

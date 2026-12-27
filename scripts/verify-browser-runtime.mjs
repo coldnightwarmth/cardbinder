@@ -1,6 +1,6 @@
 import { readFile, stat as diskStat } from "node:fs/promises";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { assetInventory } from "../asset-host/inventory.mjs";
 import { fileURLToPath } from "node:url";
 
 import { BROWSER_TRAIT_CATALOG } from "../browser-traits-catalog.js";
@@ -16,20 +16,19 @@ import { COMMUNITY_COLLECTIONS } from "./community-collections.mjs";
 import { SWAG_PACK_TRANSPARENT_STICKER_FILES } from "../swag-pack-stickers.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-// Sparse artwork checkouts retain excluded files in the Git index. Verify their
-// actual blob size without restoring the multi-gigabyte artwork archive.
+// Media is optional in local checkouts. The verified R2 inventory records byte sizes.
 async function stat(filename) {
   try { return await diskStat(filename); }
   catch (error) {
     const relative = path.relative(ROOT, filename).split(path.sep).join("/");
     if (error.code !== "ENOENT" || relative.startsWith("../")) throw error;
-    const entry = execFileSync("git", ["ls-files", "-v", "--", relative], { cwd: ROOT, encoding: "utf8" });
-    if (!entry.startsWith("S ")) throw error;
-    return { size: Number(execFileSync("git", ["cat-file", "-s", `HEAD:${relative}`], { cwd: ROOT, encoding: "utf8" })) };
+    const entry = assetInventory().get(relative);
+    if (!entry) throw error;
+    return { size: entry.size };
   }
 }
-const APP_VERSION = "cardnft-540";
-const STYLE_VERSION = "cardnft-171";
+const APP_VERSION = "cardnft-541";
+const STYLE_VERSION = "cardnft-172";
 const THREE_VERSION = "three-r165-min-1";
 
 const TRAIT_SPECS = [
@@ -259,7 +258,7 @@ assert(
     && styles.includes(".wallet-connect-button")
     && styles.includes(".wallet-provider-list")
     && styles.includes(".binder-order-card.is-marked-for-trade")
-    && styles.includes('background: url("./assets/ui/trade-sticker.webp?v=binder-stickers-2") center / contain no-repeat')
+    && styles.includes('background: url("https://cards-art-assets.pages.dev/assets/ui/trade-sticker.webp?v=binder-stickers-2") center / contain no-repeat')
     && styles.includes(".binder-order-assistive")
     && app.includes("BINDER_ORDER_AUTO_SCROLL_OVERSHOOT_PX = 170")
     && app.includes("BINDER_ORDER_AUTO_SCROLL_EDGE_PX_PER_SECOND = 820")
@@ -585,7 +584,7 @@ assert(
   "app does not lazy-load packed browser traits",
 );
 assert(
-  app.includes('./showroom.js?v=showroom-controls-57'),
+  app.includes('./showroom.js?v=showroom-controls-58'),
   "showroom runtime cache key is stale",
 );
 const showroomStyles = await readFile(path.join(ROOT, "showroom.css"), "utf8");

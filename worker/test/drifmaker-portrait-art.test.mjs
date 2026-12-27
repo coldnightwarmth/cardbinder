@@ -1,3 +1,4 @@
+import { ASSET_BASE } from '../../asset-origin.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -52,6 +53,6 @@ test('PNG export waits for both image layers and composites before encoding',asy
  const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(),calls=[];
  const renderer={autoClear:true,setPixelRatio(){},setSize(){},setClearColor(){},render(s){calls.push(s);},domElement:{toBlob(callback){assert.equal(calls.length,2);callback(new Blob(['png']));}},dispose(){},forceContextLoss(){}};
  await capturePortrait({THREE:fakeThree,scene,camera,composition:{background:'spiral',overlay:'postdemon'},rendererFactory:()=>renderer});
- assert.equal(calls[0].background.userData.src,IMAGE_BACKGROUNDS.spiral);assert.equal(calls[1].children[0].material.map.userData.src,PORTRAIT_OVERLAYS.find(o=>o.id==='postdemon').src);
+ assert.equal(calls[0].background.userData.src,new URL(IMAGE_BACKGROUNDS.spiral,ASSET_BASE).href);assert.equal(calls[1].children[0].material.map.userData.src,new URL(PORTRAIT_OVERLAYS.find(o=>o.id==='postdemon').src,ASSET_BASE).href);
  assert.equal(scene.background,null);assert.equal(scene.children.length,0);
 });

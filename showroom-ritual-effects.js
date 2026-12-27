@@ -1,3 +1,4 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import * as THREE from 'three';
 import {WALL_ART_MS} from './showroom-ritual.mjs?v=3';
 import {PORTAL_ROOM_SIZE} from './showroom-portal-layout.mjs?v=2';
@@ -30,7 +31,7 @@ export function createShowroomRitualEffects({room,renderer,onCameraChange,onDirt
   let loading=null, retryAt=0;
   function prepareArtwork() {
     if (loading || ready || performance.now() < retryAt) return;
-    loading=new THREE.TextureLoader().loadAsync(new URL('./assets/showroom/rituals/drif-triptych.jpg',import.meta.url).href)
+    loading=new THREE.TextureLoader().loadAsync(new URL('./assets/showroom/rituals/drif-triptych.jpg',ASSET_BASE).href)
       .then(loaded=>{
         loaded.colorSpace=THREE.SRGBColorSpace;
         loaded.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());

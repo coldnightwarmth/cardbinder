@@ -1,3 +1,4 @@
+import { ASSET_BASE } from '../../asset-origin.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -69,9 +70,9 @@ test('only a live or summoning triptych adds an artwork load to the room reveal'
  class TextureLoader {
   loadAsync(){requests++;return new Promise(resolve=>{complete=resolve;});}
  }
- const runtime=vm.createContext({THREE:{...three,TextureLoader},performance,URL,PORTAL_ROOM_SIZE:10,WALL_ART_MS});
+ const runtime=vm.createContext({ASSET_BASE,THREE:{...three,TextureLoader},performance,URL,PORTAL_ROOM_SIZE:10,WALL_ART_MS});
  vm.runInContext(source.slice(source.indexOf('export function createRitualCameraState'))
-  .replaceAll('export ','').replace('import.meta.url',JSON.stringify(import.meta.url)),runtime);
+  .replaceAll('export ',''),runtime);
  const room=new three.Scene();
  const effects=runtime.createShowroomRitualEffects({
   room, renderer:{capabilities:{getMaxAnisotropy:()=>4},initTexture(){uploads++;}},onDirty(){},onCameraChange(){},

@@ -1,3 +1,4 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import * as THREE from 'three';
 
 export function createPackGeometry() {
@@ -56,7 +57,7 @@ export function createPackGeometry() {
 }
 
 export async function createShowroomPack(renderer) {
-  const map=await new THREE.TextureLoader().loadAsync(new URL('./assets/models/showroom-pack/wrapper.jpg',import.meta.url).href);
+  const map=await new THREE.TextureLoader().loadAsync(new URL('./assets/models/showroom-pack/wrapper.jpg',ASSET_BASE).href);
   map.colorSpace=THREE.SRGBColorSpace;
   map.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());renderer.initTexture(map);
   const printed=new THREE.MeshPhysicalMaterial({map,color:0xb0b0b0,roughness:.65,metalness:.1,clearcoat:.12,clearcoatRoughness:.55,envMapIntensity:.6});

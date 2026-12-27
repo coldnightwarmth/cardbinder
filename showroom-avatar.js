@@ -1,3 +1,4 @@
+import { ASSET_BASE } from "./asset-origin.mjs";
 import * as THREE from 'three';
 import {GLTFLoader} from './vendor/GLTFLoader.js?v=three-r165-gltf-1';
 import {DRACOLoader} from './vendor/DRACOLoader.js?v=three-r165-draco-1';
@@ -17,7 +18,7 @@ function loadAvatarFile(name) {
  if(!assets.has(name)){
   const draco=new DRACOLoader().setDecoderPath(new URL('./vendor/draco/r165/',import.meta.url).href);
   const loader=new GLTFLoader().setDRACOLoader(draco);
-  const url=new URL('./assets/models/avatars-optimized/'+name+'.glb?v='+versions[name],import.meta.url);
+  const url=new URL('./assets/models/avatars-optimized/'+name+'.glb?v='+versions[name],ASSET_BASE);
   assets.set(name,loader.loadAsync(url.href).catch(error=>{
    assets.delete(name);
    throw error;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createExhibitLOD } from './showroom-exhibit-lod.js?v=3';
+import { createExhibitLOD } from './showroom-exhibit-lod.js?v=4';
 
 export async function createShowroomGremlin() {
   const root=await createExhibitLOD('gremlin',model=>{
