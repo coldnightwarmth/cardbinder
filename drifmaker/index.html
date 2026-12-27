@@ -6,7 +6,7 @@
     // Begin just the selected character's base mesh during module loading.
     try {
       const look = JSON.parse(localStorage.getItem("cards-art:drifmaker:appearance:v1"));
-      const model = look?.character === "drilady" ? "drilady-base.glb?v=8" : "drifella-customizable.glb?v=16";
+      const model = look?.character === "drilady" ? "drilady-core-v1.glb?v=1" : "drifella-core-v1.glb?v=1";
       const link = document.createElement("link");
       link.rel = "preload";
       link.as = "fetch";
@@ -67,6 +67,6 @@
   <dialog id="portraitExportDialog" class="portrait-dialog" aria-labelledby="portraitExportTitle"><button id="closePortraitDialog" class="dialog-close" aria-label="Close PNG preview">×</button><h2 id="portraitExportTitle">PNG preview</h2><img id="exportedPortrait" alt="Character portrait PNG"><p id="portraitFileDetails"></p><a id="savePortraitFile" class="apply-button" download="my-drifella-portrait.png"><span>Save PNG</span><span aria-hidden="true">↓</span></a></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <noscript><p class="noscript">Enable JavaScript to use the 3D character editor.</p></noscript>
-  <script type="module" src="/drifmaker.js?v=38"></script>
+  <script type="module" src="/drifmaker.js?v=39"></script>
 </body>
 </html>

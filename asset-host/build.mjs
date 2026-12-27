@@ -18,6 +18,7 @@ const paths = new Set([
   'assets/models/showroom-pack/', 'assets/models/showroom-dratini/',
   'assets/models/table-white-mesh.glb', 'assets/models/table-display/angelgotchi.glb',
   'assets/models/table-display/squishy.glb', 'assets/showroom/',
+  'assets/jpegs/animated-sprites/0000/card-25.webp', 'assets/limited/cards/0000/card-1.webp',
   'assets/drifmaker/wardrobe/', 'artmtg/assets/', 'cardnft.png', 'cardnft-back.webp',
 ]);
 for (const key of inventory.keys()) {

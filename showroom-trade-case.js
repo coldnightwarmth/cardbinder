@@ -293,7 +293,7 @@ function cardTray(items,renderer) {
 
 export function createTradeCase({renderer,onDirty}) {
   const {group,hinge,pane,catches}=shell();
-  let cards=[],loadCard,page=0,requested=0,tray=null,generation=0,loading=false;
+  let cards=[],loadCard,primePage,page=0,requested=0,tray=null,generation=0,loading=false;
   let isHeld=()=>false,lifted=null;
   const unavailable=card=>card.index===lifted || isHeld(card);
   const pageCount=()=>Math.max(1,Math.ceil(cards.length/CAPACITY));
@@ -309,11 +309,17 @@ export function createTradeCase({renderer,onDirty}) {
     const token=++generation,items=cards.slice(index*CAPACITY,(index+1)*CAPACITY);
     requested=index;loading=true;
     const loaded=new Array(items.length).fill(null);
+    // Start the slower GLB loads alongside the first images. Keep each
+    // result at its original tray position, regardless of completion order.
+    const order=items.map((_,i)=>i);
+    const isModel=i=>items[i].stableId?.startsWith('clear:') ?? false;
+    order.sort((a,b)=>Number(isModel(b))-Number(isModel(a)));
     let next=0;
     try{
+      primePage?.(items);
       await Promise.all(Array.from({length:Math.min(items.length,6)},async()=>{
         while(next<items.length && generation===token) {
-          const i=next++;
+          const i=order[next++];
           try{loaded[i]=await loadCard(items[i]);}
           catch(error){console.warn('Case card unavailable',error);}
         }
@@ -358,8 +364,8 @@ export function createTradeCase({renderer,onDirty}) {
       hinge.rotation.x=-1.82*THREE.MathUtils.smoothstep(t,.1,1);
       onDirty();
     },
-    setCards(items,loader){
-      cards=items.slice();loadCard=loader;
+    setCards(items,loader,prime){
+      cards=items.slice();loadCard=loader;primePage=prime;
       return display(Math.min(page,pageCount()-1));
     },
     step(direction){return display(THREE.MathUtils.euclideanModulo(requested+direction,pageCount()));},

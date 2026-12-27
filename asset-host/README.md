@@ -38,7 +38,19 @@ node asset-host/sync.mjs record "$key"
 Use the appropriate content type for each upload. The record command checks
 the remote object against the local file before updating `files.json.gz`.
 For new cards, record originals first, run the [preview build](../scripts/card-previews/README.md)
-and upload and record any new previews and manifests too.
+and upload and record any new previews and manifests too. Run
+`node scripts/card-previews/opening.mjs` to refresh the first-page hints in
+the binder HTML. Run the same command with `--check` to detect stale hints.
+
+## Avatar bundles
+
+Restore `assets/models/avatars-optimized/drifella-customizable.glb` and
+`assets/models/avatars-optimized/drilady-base.glb` before running
+`node scripts/card-previews/avatar-groups.mjs`. It produces a starter model
+and wardrobe groups for each character, plus the lookup in `avatar-groups.mjs`.
+When changing the source models, version the output filenames in the generator,
+the avatar loader and the Drifmaker preload together. Upload and record the
+new GLBs before deploying the cache or publishing the new lookup.
 
 ## Publish the edge cache
 
@@ -50,7 +62,7 @@ node asset-host/sync.mjs verify "$key"
 
 Build before deploying. The build recreates `asset-host/dist/` from verified
 local files and fetches missing files. It bundles frequently used media on
-Pages, including the files for the first spreads. The six compressed avatar
+Pages, including the files for the first spreads. The compressed avatar
 bundles decode to the same bytes as their R2 originals. Other requests use
 the read-only Pages Function and R2 binding. The wallet and showroom services
 are independent of this deployment.

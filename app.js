@@ -1919,7 +1919,7 @@ async function init() {
 
 async function initShowroomExperience() {
   const [{ initShowroom }, { createShowroomHand }, bridge] = await Promise.all([
-    import("./showroom.js?v=showroom-controls-58"),
+    import("./showroom.js?v=showroom-controls-59"),
     import("./showroom-hand.js?v=12"),
     createShowroomBridge(),
   ]);
@@ -2149,6 +2149,16 @@ async function createShowroomBridge() {
       caseWarmToken++;
       casePreload.stop();
       if (leaving) caseModelFiles.clear();
+    },
+    primeCasePage(items) {
+      // Resolve the actual tray's catalog and preview maps concurrently. Mesh
+      // decoding and texture uploads still go through the bounded tray queue.
+      if (navigator.connection?.saveData) return;
+      for (const item of items) {
+        this.resolveSharedCard(item).then(card => {
+          if (!CARDS[card.index].model) return cardPreviewUrl(card.image);
+        }).catch(() => {}); // loadCaseCard owns retry and fallback.
+      }
     },
     async loadCaseCard(descriptor) {
       const card = await this.resolveSharedCard(descriptor);
@@ -18907,7 +18917,11 @@ function flushBinderTextureApplyQueue(now = performance.now()) {
 
   let applied = 0;
   const startedAt = performance.now();
-  while (applied < BINDER_TEXTURE_APPLY_IDLE_BUDGET && binderTextureApplyQueue.length) {
+  // Fill the visible spread within the same frame budget. Only speculative
+  // uploads should be spaced out by the background batch timer.
+  while (binderTextureApplyQueue.length) {
+    if (applied >= BINDER_TEXTURE_APPLY_IDLE_BUDGET
+      && !isUrgentBinderTexturePriority(binderTextureApplyQueue[0].priority)) break;
     if (applied > 0 && performance.now() - startedAt >= BINDER_TEXTURE_APPLY_TIME_BUDGET_MS) break;
     const entryIndex = binderTextureApplyQueue.findIndex(
       (candidate) => !shouldDeferBinderTextureEntry(candidate, now),
@@ -18920,7 +18934,8 @@ function flushBinderTextureApplyQueue(now = performance.now()) {
 
   if (applied > 0) startBinderRenderLoop();
   if (binderTextureApplyQueue.length) {
-    requestBinderTextureApplyFlush(BINDER_TEXTURE_APPLY_BATCH_DELAY_MS);
+    const visible = isUrgentBinderTexturePriority(binderTextureApplyQueue[0].priority);
+    requestBinderTextureApplyFlush(visible ? 0 : BINDER_TEXTURE_APPLY_BATCH_DELAY_MS);
   }
   pumpBinderTextureQueue();
 }

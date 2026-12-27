@@ -3583,6 +3583,10 @@ async function applyCardByIndex(artIndex, templateFile = null) {
   const item = artItems[artIndex];
   const selectedTemplateFile = getTemplateForArt(artIndex, templateFile);
 
+  // The full artwork used to wait on both card textures and canvas work.
+  // Prime the browser cache without changing the currently displayed card.
+  const full = new Image();
+  full.src = item.fullUrl;
   const [frontTexture, backTexture] = await Promise.all([
     createFrontTexture(item, selectedTemplateFile),
     createBackTexture()

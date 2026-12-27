@@ -6,19 +6,20 @@ import {mergeAvatarParts} from './showroom-avatar-parts.mjs?v=1';
 import {createAvatarAppearance} from './drifmaker-avatar.mjs?v=24';
 import {normalizePose,normalizePoseTime} from './drifmaker-poses.mjs?v=5';
 import {characterId,normalizeAppearance} from './drifmaker-config.mjs?v=23';
+import {AVATAR_GROUPS} from './avatar-groups.mjs?v=1';
 import {AVATAR_PACKS} from './avatar-parts-index.mjs?v=1';
 
 const assets=new Map();
 const versions={
- 'drifella-customizable':16,'drifella-collection-wave':1,
- 'drilady-base':8,'drilady-archive':3,'drilady-collection-wave':2,'drilady-bunny-study':1,
+ 'drifella-collection-wave':1,
+ 'drilady-archive':3,'drilady-collection-wave':2,'drilady-bunny-study':1,
 };
 
 function loadAvatarFile(name) {
  if(!assets.has(name)){
   const draco=new DRACOLoader().setDecoderPath(new URL('./vendor/draco/r165/',import.meta.url).href);
   const loader=new GLTFLoader().setDRACOLoader(draco);
-  const url=new URL('./assets/models/avatars-optimized/'+name+'.glb?v='+versions[name],ASSET_BASE);
+  const url=new URL('./assets/models/avatars-optimized/'+name+'.glb?v='+(versions[name]||1),ASSET_BASE);
   assets.set(name,loader.loadAsync(url.href).catch(error=>{
    assets.delete(name);
    throw error;
@@ -28,8 +29,14 @@ function loadAvatarFile(name) {
 }
 
 function requiredPacks(character,appearance) {
- const index=AVATAR_PACKS[character];
- return new Set(Object.entries(appearance).map(([category,id])=>index[category+':'+id]).filter(Boolean));
+ const required=new Set();
+ for(const [category,id] of Object.entries(appearance)){
+  const key=category+':'+id;
+  const group=AVATAR_GROUPS[character][key];
+  const pack=group ? group+'-v1' : AVATAR_PACKS[character][key];
+  if(pack)required.add(pack);
+ }
+ return required;
 }
 
 // Merge each downloaded pack into the shared template once. Existing visitors
@@ -38,7 +45,7 @@ const installed=new WeakMap();
 async function asset(character,appearance){
  const required=requiredPacks(character,appearance);
  const [base,...packs]=await Promise.all([
-  loadAvatarFile(character==='drilady'?'drilady-base':'drifella-customizable'),
+  loadAvatarFile(character+'-core-v1'),
   ...Array.from(required,id=>loadAvatarFile(character+'-'+id)),
  ]);
  if(!installed.has(base))installed.set(base,new Set());

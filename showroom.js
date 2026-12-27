@@ -7,7 +7,7 @@ import {createShowroomRitualEffects,ritualPixelRatio} from './showroom-ritual-ef
 import { createExhibitBudget } from './showroom-exhibit-lod.js?v=4';
 import { createSceneIndex } from './showroom-scene-index.mjs';
 import { createShowroomPickupLayer, createPickupView } from './showroom-pickup-layer.mjs?v=3';
-import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=53';
+import { createShowroomMultiplayer } from './showroom-multiplayer.js?v=54';
 import { createShowroomSky } from './showroom-sky.js?v=5';
 import * as THREE from 'three';
 import { createShowroomColumns } from './showroom-columns.js?v=14';
@@ -26,7 +26,7 @@ import { RoomEnvironment } from './vendor/RoomEnvironment.js?v=three-r165-room-e
 import { seatFor, canWalkAt, groundAt, tableDepth, facingStart, FEATURED_WALLET,
   walletSeatIndex, walletTableCount, chairsFor } from './showroom-layout.mjs?v=collection-rows-5';
 import { createChairInstaller } from './showroom-furniture.js?v=3';
-import { createTradeCase } from './showroom-trade-case.js?v=7';
+import { createTradeCase } from './showroom-trade-case.js?v=8';
 import { caseDeck } from './showroom-case-inventory.mjs?v=1';
 
 export async function initShowroom(bridge) {
@@ -511,7 +511,7 @@ export async function initShowroom(bridge) {
     const cards=caseDeck(rows);
     const key=JSON.stringify(cards);
     if(key===caseKey)return;
-    const complete=await tradeCase.setCards(cards,card=>bridge.loadCaseCard(card));
+    const complete=await tradeCase.setCards(cards,card=>bridge.loadCaseCard(card),items=>bridge.primeCasePage(items));
     updateCaseControls();
     // Retry failed images at the next directory refresh.
     caseKey=complete?key:'';

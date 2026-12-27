@@ -199,6 +199,7 @@ test("binder uploads are budgeted before hidden-page display and retain the rend
       performance: { now: () => elapsed }, binderTextureApplyFrame: 1,
       binderTextureApplyQueue: queue, binderTextureApplyPositions: new Set([0, 1, 2]),
       galleryOpen: true, isBinderMode: true, binderRoot: {}, els: { binderPanel: { hidden: false } },
+      isUrgentBinderTexturePriority: priority => priority < 0,
       BINDER_TEXTURE_APPLY_IDLE_BUDGET: 2, BINDER_TEXTURE_APPLY_TIME_BUDGET_MS: 4,
       BINDER_TEXTURE_APPLY_BATCH_DELAY_MS: 34, BINDER_TEXTURE_APPLY_DEFER_MS: 120,
       binderCardMeshByPosition: new Map(meshes.map((mesh, index) => [index, mesh])),
@@ -434,20 +435,44 @@ test("the initial showroom uses directory artwork without requesting full wallet
   assert.deepEqual(textures, [["lettering", "front", 1024], ["custom", "front", 160]]);
 });
 
-test("early preview hints match the first page and skip restored or deep-linked views", async () => {
+test("opening hints use the published first page and skip restores and deep links", async () => {
+  const { ASSET_BASE } = await import("../../asset-origin.mjs");
+  const { assetInventory } = await import("../../asset-host/inventory.mjs");
+  const { CARD_PREVIEW_MANIFESTS } = await import("../../card-preview-index.mjs");
   const { CARD_NFTS } = await import("../../cardnft-data.js");
   const { CARD_NFT_2S } = await import("../../cardnft2-data.js");
+  const { CLEAR_CARDS } = await import("../../clear-data.js");
+  const { default: clear } = await import("../../assets/view-previews/clear.mjs");
   const hints = readFileSync(new URL("../../opening-spread.mjs", import.meta.url), "utf8");
-  for (const [id, pathname, cards] of [["cardnft2", "/", CARD_NFT_2S], ["cardnft1", "/cardnft1/", CARD_NFTS]]) {
+  for (const [id, pathname] of [["cardnft2", "/"], ["cardnft1", "/cardnft1/"], ["clear", "/clear/"]]) {
     const sources = [];
+    const html = readFileSync(new URL("../.." + pathname + "index.html", import.meta.url), "utf8");
+    const opening = html.match(/data-opening="([^"]+)"/)[1];
     const context = vm.createContext({
-      document: { documentElement: { dataset: { collectionId: id } } },
+      ASSET_BASE, navigator: {},
+      document: {
+        documentElement: { dataset: { collectionId: id } },
+        querySelector: () => ({dataset:{opening}}), createElement: () => ({}),
+        head: { append: link => sources.push(link.href) },
+      },
       location: { pathname }, sessionStorage: { getItem: () => null },
-      cardPreviewUrl: async path => { sources.push(path); return path; },
     });
     vm.runInContext(hints.slice(hints.indexOf("function preloadOpeningSpread")), context);
-    assert.deepEqual(sources, cards.slice(0, 9).map(card => card.file));
+    assert.equal(sources.length, 9);
+    for (const url of sources) assert.ok(assetInventory().has(new URL(url).pathname.slice(1)));
+    if (id === "clear") assert.deepEqual(sources, CLEAR_CARDS.slice(0, 9).map(card => clear(card.file)));
+    else {
+      const cards = id === "cardnft1" ? CARD_NFTS : CARD_NFT_2S;
+      const prefix = id === "cardnft1" ? "assets/cards/0000/" : "assets/cardnft2/cards/0000/";
+      const manifest = new URL("../../" + CARD_PREVIEW_MANIFESTS[prefix], import.meta.url);
+      const previews = JSON.parse(readFileSync(manifest, "utf8"));
+      assert.deepEqual(sources, cards.slice(0, 9).map(card => ASSET_BASE + previews[card.file]));
+    }
     sources.length = 0;
+    context.navigator.connection = { saveData: true };
+    context.preloadOpeningSpread();
+    assert.deepEqual(sources, []);
+    context.navigator.connection.saveData = false;
     context.location.search = "?page=32";
     context.preloadOpeningSpread();
     context.location.search = "";

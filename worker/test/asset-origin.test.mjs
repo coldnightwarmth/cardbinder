@@ -20,7 +20,7 @@ test('collection routes preconnect to the media origin and keep Art MTG isolated
     assert.ok(html.includes(ASSET_BASE + 'cardnft.png'), path);
     if (!path.startsWith('artmtg/')) assert.ok(!html.includes('artmtg/assets/'));
     for (const [, key] of html.matchAll(/(?:src|href)="https:\/\/cards-art-assets\.pages\.dev\/([^"?]+)\??[^"]*"/g)) {
-      assert.ok(inventory.has(key), key);
+      assert.ok(inventory.has(decodeURIComponent(key)), key);
     }
   }
 });

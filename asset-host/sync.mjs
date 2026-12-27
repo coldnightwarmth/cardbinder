@@ -23,7 +23,8 @@ if (command === 'test-assets') {
   fixtures.add('assets/models/drifmaker/manifest.json');
   fixtures.add('assets/models/showroom-optimized/metrics.json');
   for (const [path, file] of Object.entries(CARD_PREVIEW_MANIFESTS)) {
-    if (path.startsWith('assets/minote/')) fixtures.add(file);
+    if (path.startsWith('assets/minote/') || path === 'assets/cards/0000/'
+      || path === 'assets/cardnft2/cards/0000/') fixtures.add(file);
   }
   const missing = [...fixtures].filter(key => !existsSync(new URL(key, root)));
   if (missing.length) {

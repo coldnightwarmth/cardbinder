@@ -4,6 +4,39 @@ import sharp from 'sharp';
 import { createCardPreviewLoader } from '../../card-preview-loader.mjs';
 import { createPreview } from './build.mjs';
 import { optimizeAvatar, parseGlb, writeGlb } from './optimize-avatar.mjs';
+import { splitAvatar } from './avatar-groups.mjs';
+
+test('avatar packs keep the same rig and copy only their own binary payloads', () => {
+  const data = Buffer.from('bodyeyesbindanim');
+  const primitive = bufferView => ({
+    indices: 0, attributes: {}, material: 0,
+    extensions: { KHR_draco_mesh_compression: { bufferView } },
+  });
+  const rig = { name: 'Head', children: [1, 2] };
+  const json = {
+    scenes: [{nodes: [0]}],
+    nodes: [rig, {name: 'Drif_eyes_original', mesh: 0}, {name: 'Drif_eyes_sleepy', mesh: 1}],
+    meshes: [0, 1].map(i => ({primitives: [primitive(i)]})),
+    materials: [{}],
+    skins: [{joints: [0], inverseBindMatrices: 1}],
+    animations: [{channels: [{target: {node: 0}}], samplers: [{input: 2, output: 2}]}],
+    accessors: [{}, {bufferView: 2}, {bufferView: 3}],
+    buffers: [{byteLength: data.length}],
+    bufferViews: [0, 4, 8, 12].map(byteOffset => ({buffer: 0, byteOffset, byteLength: 4})),
+  };
+  const {parts, lookup} = splitAvatar(writeGlb(json, data), 'drifella');
+  assert.deepEqual(lookup, {'eyes:sleepy': 'eyes'});
+  const core = parseGlb(parts.get('core')), eyes = parseGlb(parts.get('eyes'));
+  assert.equal(core.bin.toString(), 'bodybindanim');
+  assert.equal(eyes.bin.toString(), 'eyesbind');
+  assert.deepEqual(core.json.nodes[0].children, [1]);
+  assert.deepEqual(eyes.json.nodes[0].children, [2]);
+  assert.deepEqual(core.json.animations, json.animations);
+  assert.equal(eyes.json.animations, undefined);
+  assert.deepEqual(eyes.json.skins, json.skins);
+  assert.equal(eyes.json.nodes[2].mesh, 0);
+  assert.deepEqual(eyes.json.meshes[0].primitives[0], primitive(0));
+});
 
 const source = 'https://cards.test/assets/cards/0000/card-1.webp?v=1';
 const preview = 'https://cards.test/assets/card-previews/aa/example.webp';

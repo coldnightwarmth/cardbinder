@@ -27,7 +27,7 @@ async function stat(filename) {
     return { size: entry.size };
   }
 }
-const APP_VERSION = "cardnft-541";
+const APP_VERSION = "cardnft-542";
 const STYLE_VERSION = "cardnft-172";
 const THREE_VERSION = "three-r165-min-1";
 
@@ -584,7 +584,7 @@ assert(
   "app does not lazy-load packed browser traits",
 );
 assert(
-  app.includes('./showroom.js?v=showroom-controls-58'),
+  app.includes('./showroom.js?v=showroom-controls-59'),
   "showroom runtime cache key is stale",
 );
 const showroomStyles = await readFile(path.join(ROOT, "showroom.css"), "utf8");

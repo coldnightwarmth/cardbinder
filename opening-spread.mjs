@@ -1,29 +1,28 @@
-// These two numbered binders have large catalogs. Resolve the opening spread
-// in parallel with the catalog and Three.js, sharing the viewer's manifest.
-import { cardPreviewUrl } from "./card-preview-loader.mjs?v=5";
+import { ASSET_BASE } from './asset-origin.mjs';
 
+// Avoid waiting for the Three.js and catalog imports, manifest and first
+// render before the browser can request the artwork it will actually draw.
 function preloadOpeningSpread() {
   const id = document.documentElement.dataset.collectionId;
-  const second = id === "cardnft2";
-  if (location.search || location.hash) return;
-  if (second ? location.pathname !== "/" : !/^\/cardnft1\/?$/.test(location.pathname)) return;
+  if (location.search || location.hash || navigator.connection?.saveData) return;
+  const path = id === 'cardnft2' ? '' : '/' + id;
+  if (location.pathname.replace(/\/$/, '') !== path) return;
   try {
-    if (sessionStorage.getItem("cardnft:" + id + ":sessionView:v1")
-      || sessionStorage.getItem("cardnft:evilBinderTableSwap:v1")) return;
+    if (sessionStorage.getItem('cardnft:' + id + ':sessionView:v1')
+      || sessionStorage.getItem('cardnft:evilBinderTableSwap:v1')) return;
   } catch { return; }
 
-  const prefix = second ? "assets/cardnft2/cards/0000/" : "assets/cards/0000/";
-  for (let slot = 0; slot < 9; slot++) {
-    const path = prefix + "card-" + (second ? slot + 1 : slot) + ".webp";
-    cardPreviewUrl(path).then(url => {
-      if (url === path) return; // Let the viewer own any original-art fallback.
-      const link = document.createElement("link");
-      link.rel = "preload";
-      link.as = "image";
-      link.crossOrigin = "anonymous";
-      link.href = url;
-      document.head.append(link);
-    }).catch(() => {});
+  const hashes = document.querySelector('script[data-opening]')?.dataset.opening;
+  if (!hashes) return;
+  for (const hash of new Set(hashes.split(' '))) {
+    if (!/^[0-9a-f]{20}$/.test(hash)) continue;
+    const folder = id === 'clear' ? 'view-previews/clear' : 'card-previews/' + hash.slice(0, 2);
+    const link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = 'image';
+    link.crossOrigin = 'anonymous';
+    link.href = ASSET_BASE + 'assets/' + folder + '/' + hash + '.webp';
+    document.head.append(link);
   }
 }
 preloadOpeningSpread();
