@@ -28,3 +28,19 @@ __pycache__/
 !/exports/drilady-review/index.html
 
 /asset-host/dist/
+
+# Site media is versioned in asset-host/files.json.gz and served by Cloudflare.
+/cardnft.png
+/cardnft back.png
+/cardnft-back.webp
+/cardnftlogo.png
+/artmtg/assets/
+/assets/**/*.webp
+/assets/**/*.png
+/assets/**/*.svg
+/assets/**/*.glb
+/assets/**/*.blend
+/assets/**/*.json
+/assets/models/**/*.jpg
+/assets/nolegs/originals/**/*.jpg
+/assets/showroom/**/*.jpg

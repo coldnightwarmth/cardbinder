@@ -29,6 +29,19 @@ export default {
     url.search = "";
     if (version) url.searchParams.set("v", version);
     const range = method === "GET" && request.headers.get("Range");
+    // Serve the large, losslessly compressed avatar bundles from Pages.
+    // Leave range requests on the original R2 bytes.
+    if (method === "GET" && !range && key.startsWith("assets/models/avatars-optimized/") && key.endsWith(".glb")) {
+      const encoded = await env.ASSETS.fetch(new URL(url.pathname + ".gz", url.origin));
+      if (encoded.status === 200) {
+        const headers = new Headers(cors);
+        headers.set("Content-Type", "model/gltf-binary");
+        headers.set("Content-Encoding", "gzip");
+        headers.set("Cache-Control", "public, max-age=86400, no-transform");
+        headers.set("Vary", "Accept-Encoding");
+        return new Response(encoded.body, { headers, encodeBody: "manual" });
+      }
+    }
     const cache = caches.default;
     const cached = !range && await cache.match(url.href);
     let body, headers, status = 200;
@@ -56,12 +69,12 @@ export default {
       body = object.body;
     }
     if (request.headers.get("If-None-Match") === headers.get("ETag")) {
-      await body?.cancel();
+      if (body) ctx.waitUntil(body.cancel().catch(() => {}));
       return new Response(null, { status: 304, headers: { ...cors, ETag: headers.get("ETag") } });
     }
     headers.set("X-Asset-Cache", cached ? "HIT" : "MISS");
     if (method === "HEAD") {
-      await body?.cancel();
+      if (body) ctx.waitUntil(body.cancel().catch(() => {}));
       return new Response(null, { headers });
     }
     const response = new Response(body, { status, headers });

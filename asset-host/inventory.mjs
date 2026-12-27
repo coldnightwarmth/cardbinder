@@ -6,7 +6,7 @@ let inventory;
 export function assetInventory() {
   if (!inventory) {
     const bytes = readFileSync(new URL('./files.json.gz', import.meta.url));
-    inventory = new Map(JSON.parse(gunzipSync(bytes)).map(([key, size, sha256]) => [key, { size, sha256 }]));
+    inventory = new Map(JSON.parse(gunzipSync(bytes)).map(([key, size, sha256, blob]) => [key, { size, sha256, blob }]));
   }
   return inventory;
 }

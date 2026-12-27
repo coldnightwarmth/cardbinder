@@ -3,6 +3,7 @@
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { CARD_PREVIEW_MANIFESTS } from '../card-preview-index.mjs';
 import { assetInventory } from './inventory.mjs';
 import { checkedBytes, forEachAsset } from './media.mjs';
@@ -30,7 +31,7 @@ for (const [prefix, start] of [['assets/cardnft2/cards/0000/', 1], ['assets/card
   }
 }
 
-const exclude = Array.from(paths, p => '/' + p + (p.endsWith('/') ? '*' : ''));
+const exclude = Array.from([...paths].filter(p => p !== 'assets/models/avatars-optimized/'), p => '/' + p + (p.endsWith('/') ? '*' : ''));
 if (exclude.length >= 100) throw Error('Too many Pages routing rules');
 const files = new Set();
 for (const path of paths) {
@@ -45,7 +46,10 @@ await forEachAsset(files, async key => {
   const bytes = await checkedBytes(key, source);
   const file = join(output, key);
   await mkdir(dirname(file), {recursive:true});
-  await writeFile(file, bytes);
+  // Pages doesn't automatically compress GLB. Serve the same decoded bytes
+  // as the R2 originals. The read handler sets the transport encoding.
+  const model = key.startsWith('assets/models/avatars-optimized/');
+  await writeFile(model ? file + '.gz' : file, model ? gzipSync(bytes, {level:9}) : bytes);
 });
 await writeFile(join(output, '_routes.json'), JSON.stringify({version:1, include:['/*'], exclude}));
 console.log('Verified and prepared', files.size, 'static files for Pages');

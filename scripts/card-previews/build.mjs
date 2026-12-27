@@ -4,13 +4,15 @@ import { mkdir, readFile, writeFile, stat, readdir, rename } from 'node:fs/promi
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
+import { assetInventory } from '../../asset-host/inventory.mjs';
+import { checkedBytes } from '../../asset-host/media.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const OUT = join(ROOT, 'assets/card-previews');
 const WIDTH = 260;
 const QUALITY = 85;
 const VERSION = `w${WIDTH}-q${QUALITY}-v1`;
-const revision = process.env.CARD_PREVIEW_REF || 'HEAD';
+const revision = process.env.CARD_PREVIEW_REF;
 const check = process.argv.includes('--check');
 const limit = Number(process.env.CARD_PREVIEW_LIMIT || 0);
 const concurrency = Math.max(1, Math.min(8, Number(process.env.CARD_PREVIEW_WORKERS || 4)));
@@ -87,31 +89,40 @@ async function build() {
   }
   const { CARD_NFT_ANIMATED_SPRITES } = await import(pathToFileURL(join(ROOT, 'cardnft-animated-sprites.js')));
   for (const sprite of Object.values(CARD_NFT_ANIMATED_SPRITES)) add(sprite.file, sprite);
-  const tree = execFileSync('git', ['ls-tree', '-r', '-l', revision, 'assets'], { cwd: ROOT, maxBuffer: 24 * 1024 * 1024, encoding: 'utf8' });
+  const inventory = assetInventory();
+  const tree = revision ? execFileSync('git', ['ls-tree', '-r', '-l', revision, 'assets'], { cwd: ROOT, maxBuffer: 24 * 1024 * 1024, encoding: 'utf8' }) : '';
   const blobs = new Map(tree.split('\n').map(line => {
     const match = line.match(/^\d+ blob ([\da-f]+)\s+(\d+)\t(.+)$/);
     return match && [match[3], { id: match[1], bytes: Number(match[2]) }];
   }).filter(Boolean));
+  if (!revision) {
+    // Preserve the existing content addresses when originals move out of Git.
+    for (const [key, {size, blob}] of inventory) {
+      if (blob) blobs.set(key, {id: blob, bytes: size});
+    }
+  }
   const tasks = [...sources.values()].sort((a, b) => a.source.localeCompare(b.source));
   const missing = tasks.filter(task => !blobs.has(task.path));
   const available = tasks.filter(task => blobs.has(task.path)).slice(0, limit || Infinity);
-  const previous = check ? JSON.parse(await readFile(join(OUT, 'metrics.json'), 'utf8')) : null;
+  const previous = check ? JSON.parse(await checkedBytes('assets/card-previews/metrics.json')) : null;
   const manifests = {}, metrics = { width: WIDTH, quality: QUALITY, cards: counts, generated: 0, sourceBytes: 0, previewBytes: 0, missing: missing.map(task => task.source), skipped: [], animatedAtlases: 0 };
   await mkdir(OUT, { recursive: true });
   let cursor = 0;
   await Promise.all(Array.from({ length: concurrency }, async () => {
-    const reader = new GitBlobs();
+    const reader = revision ? new GitBlobs() : null;
     try {
       while (cursor < available.length) {
         const task = available[cursor++], blob = blobs.get(task.path);
         const digest = hash(`${blob.id}:${VERSION}:${JSON.stringify(task.sprite ? { columns: task.sprite.columns, rows: task.sprite.rows } : null)}`);
         const asset = `assets/card-previews/${digest.slice(0, 2)}/${digest}.webp`;
         const destination = join(ROOT, asset);
-        if (!(await exists(destination))) {
+        const published = inventory.get(asset);
+        const local = await exists(destination);
+        if (!local && !published) {
           const knownSkip = previous?.skipped?.find(entry => entry.source === task.source && entry.blob === blob.id);
           if (knownSkip) { metrics.skipped.push(knownSkip); continue; }
           if (check) throw new Error(`Missing generated preview: ${asset}`);
-          const input = await reader.read(blob.id);
+          const input = reader ? await reader.read(blob.id) : await checkedBytes(task.path);
           let output;
           try { output = await createPreview(input, task.sprite); }
           catch (error) {
@@ -125,19 +136,20 @@ async function build() {
         }
         if (check) {
           let dimensions;
-          try { dimensions = await sharp(destination).metadata(); await sharp(destination).raw().toBuffer(); }
+          const bytes = published ? await checkedBytes(asset) : await readFile(destination);
+          try { dimensions = await sharp(bytes).metadata(); await sharp(bytes).raw().toBuffer(); }
           catch (error) { throw new Error(`Invalid preview ${asset}: ${error.message}`); }
           const columns = task.sprite?.columns || 1, rows = task.sprite?.rows || 1;
           if (dimensions.width / columns > WIDTH || dimensions.width % columns || dimensions.height % rows) throw new Error(`Invalid dimensions: ${asset}`);
         }
         const prefix = task.path.slice(0, task.path.lastIndexOf('/') + 1);
         (manifests[prefix] ||= {})[task.source] = asset;
-        const previewBytes = (await stat(destination)).size;
+        const previewBytes = published?.size ?? (await stat(destination)).size;
         metrics.generated++; metrics.sourceBytes += blob.bytes; metrics.previewBytes += previewBytes;
         if (task.sprite) metrics.animatedAtlases++;
         if (metrics.generated % 1000 === 0) console.log(`${metrics.generated}/${available.length}: ${(metrics.previewBytes / 1048576).toFixed(1)} MiB previews`);
       }
-    } finally { reader.close(); }
+    } finally { reader?.close(); }
   }));
   const index = {};
   for (const prefix of Object.keys(manifests).sort()) {
@@ -145,7 +157,7 @@ async function build() {
     const body = JSON.stringify(sorted) + '\n', asset = `assets/card-previews/manifests/${hash(body)}.json`;
     index[prefix] = asset;
     if (!check) { await mkdir(dirname(join(ROOT, asset)), { recursive: true }); await writeFile(join(ROOT, asset), body); }
-    else if (await readFile(join(ROOT, asset), 'utf8') !== body) throw new Error(`Manifest mismatch: ${asset}`);
+    else if ((await checkedBytes(asset)).toString() !== body) throw new Error(`Manifest mismatch: ${asset}`);
   }
   const indexCode = `// Generated by scripts/card-previews/build.mjs. Original artwork remains the fallback.\nexport const CARD_PREVIEW_WIDTH = ${WIDTH};\nexport const CARD_PREVIEW_MANIFESTS = ${JSON.stringify(index, null, 2)};\n`;
   const countsCode = `// Generated from collection manifests; this tiny file does not load card records.\nexport const COLLECTION_CARD_COUNTS = ${JSON.stringify(counts, null, 2)};\n`;

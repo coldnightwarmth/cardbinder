@@ -12,10 +12,11 @@ npm run check
 npm test
 ```
 
-The build reads card images through bounded `git cat-file --batch` pipes, including
-images excluded by sparse checkout. It does not restore the original artwork to
-disk or access third-party hosting. Commit newly added original images before
-rebuilding. `CARD_PREVIEW_REF` chooses a Git revision (default `HEAD`), and
+The build uses the verified R2 inventory. Register new originals with
+`asset-host/sync.mjs record` after uploading them. Unchanged previews are reused.
+The check decodes every preview and can fetch missing files from R2. To run it
+offline, first restore `assets/card-previews/` with `asset-host/sync.mjs restore`.
+Set `CARD_PREVIEW_REF` to read originals from an older Git revision.
 `CARD_PREVIEW_WORKERS` controls simultaneous conversions (default 4, maximum 8).
 `CARD_PREVIEW_LIMIT` is available for temporary sample builds; it intentionally
 writes a partial index and must not be used for the final production build.
